@@ -65,7 +65,7 @@ while IFS= read -r line; do
         what="${line#*OLLIE-ACTION run }"
         case "$what" in
         ollie-quickmenu) open_app /usr/local/bin/ollie-quickmenu ;;
-        ollie-playtime | ollie-trophies | ollie-appcenter | ollie-minecraft | ollie-typing | ollie-pet | ollie-coop | ollie-codequest | ollie-mathquest | ollie-spelling | ollie-world | ollie-space)
+        ollie-playtime | ollie-trophies | ollie-appcenter | ollie-typing | ollie-pet | ollie-coop | ollie-codequest | ollie-mathquest | ollie-spelling | ollie-world | ollie-space)
             open_app "/usr/local/bin/$what"
             pkill -u "$UID" -f 'share/ollie/gamehub.qml'
             ;;

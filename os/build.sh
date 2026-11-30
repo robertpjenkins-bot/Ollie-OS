@@ -153,7 +153,6 @@ file_permissions=(
   ["/usr/local/bin/ollie-speed-boost"]="0:0:755"
   ["/usr/local/lib/ollie/speed-boost-hook"]="0:0:755"
   ["/usr/local/lib/ollie/boot-splash"]="0:0:755"
-  ["/usr/local/bin/ollie-minecraft"]="0:0:755"
   ["/usr/local/bin/ollie-startup-sound"]="0:0:755"
   ["/usr/local/bin/ollie-os-update"]="0:0:755"
   ["/usr/local/bin/ollie-colours"]="0:0:755"

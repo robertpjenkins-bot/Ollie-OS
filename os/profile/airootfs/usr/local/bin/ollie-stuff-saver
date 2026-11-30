@@ -1,7 +1,7 @@
 #!/bin/bash
 # Stuff Saver: keeps your folders on another drive, so everything put in them
 # is saved there: Desktop, Downloads, Documents, Pictures, Music, Videos,
-# Steam games, Minecraft worlds, Windows programs and more. Pick the drive,
+# Steam games, Windows programs and more. Pick the drive,
 # tick the folders, done. It keeps working after a restart and whenever the
 # drive is plugged back in. The work is done by ollie-stuff-saver-helper (as
 # root, through Ollie OS's password-less sudo).
@@ -40,7 +40,6 @@ folders=(
     "Public|$(xdg PUBLICSHARE Public)|Public (shared with others)"
     "Games|$HOME/Games|Games (not from Steam)"
     "Steam games|$HOME/.local/share/Steam/steamapps|Steam games"
-    "Minecraft|$HOME/.minecraft|Minecraft worlds, mods and resource packs"
     "Windows programs|$HOME/.wine|Windows programs (Wine)"
     "ROMs|$HOME/ROMs|ROMs (games for emulators)"
     "Projects|$HOME/Projects|Projects and code"
@@ -62,7 +61,6 @@ open_program() { # open_program NAME
     case "$1" in
     "Steam games") pgrep -x steam >/dev/null && echo "Steam (Steam menu > Exit)" ;;
     Firefox) pgrep -x firefox >/dev/null && echo "Firefox" ;;
-    Minecraft) pgrep -f '^[^ ]*(java .*[Mm]inecraft|minecraft-launcher)' >/dev/null && echo "Minecraft and its launcher" ;;
     "Windows programs") pgrep -x wineserver >/dev/null && echo "every Windows program" ;;
     esac
 }
@@ -239,7 +237,7 @@ Installed Ollie OS (or a USB drive made with an OLLIE_DATA part) keeps it." || e
     if [[ -z $uuid ]]; then
         kdialog --title "$TITLE" --yes-label "Choose a drive" --no-label "Cancel" --yesno \
             "Stuff Saver keeps your folders on another drive: Downloads, Documents,
-Pictures, Steam games, Minecraft worlds and more. Everything you put in them
+Pictures, Steam games and more. Everything you put in them
 is saved on that drive, also after a restart.
 
 Your stuff goes in a folder called \"$STUFF\" on the drive; nothing on the

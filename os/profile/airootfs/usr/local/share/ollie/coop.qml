@@ -1,8 +1,8 @@
 // Couch Co-op (ollie-coop): plug in 2 to 4 controllers; each gets a player
 // card (Player 1 blue, 2 red, 3 green, 4 yellow) that lights up when its
 // buttons are pressed, so everyone knows which controller is theirs. Then
-// start playing together: Steam's big screen, or free SuperTuxKart.
-// Says on the console: OLLIE-ACTION steam | supertuxkart.
+// start playing together: Steam's big screen.
+// Says on the console: OLLIE-ACTION steam.
 // Argument: pads=FILE (pads.py's live file).
 import QtQuick
 import QtQuick.Controls
@@ -120,12 +120,11 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Label { text: "Play together!"; color: "white"; font.pixelSize: 20; font.bold: true }
                     Label {
-                        text: "Steam's big screen shows games for playing on one screen (look for \"Shared/Split Screen\").\nSuperTuxKart is a free racing game for up to 4 players on one screen."
+                        text: "Steam's big screen shows games for playing on one screen (look for \"Shared/Split Screen\")."
                         color: "#9A9CA3"; font.pixelSize: 14; wrapMode: Text.WordWrap; Layout.fillWidth: true
                     }
                 }
                 Button { text: "Steam big screen"; font.pixelSize: 16; onClicked: win.act("steam") }
-                Button { text: "SuperTuxKart"; font.pixelSize: 16; onClicked: win.act("supertuxkart") }
             }
         }
     }

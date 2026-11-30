@@ -13,7 +13,7 @@ IF mac says will not let you open go to settings privacy gatekepper press lock a
 
 **The fun gaming computer, made by biobro.** Ollie OS is built on Arch Linux
 and starts straight into a colourful desktop with Steam (and its big-screen
-Game Mode), Minecraft, retro games, and a whole set of its own apps for
+Game Mode), retro games, and a whole set of its own apps for
 playing, making and learning.
 
 ![Ollie OS's apps](docs/ollie-os-desktop.png)
@@ -87,7 +87,7 @@ chips, or Macs with Apple chips (M1 and newer); those Macs can still make the US
 with at least 25 GB.
 
 **Can I play my games?** Steam and its games (with Proton for Windows games),
-Minecraft (the official launcher), retro games from ROMs and ISOs in the
+retro games from ROMs and ISOs in the
 Games app, and Windows programs with Oliver.
 
 **Is it OK for kids?** It was made by one! Grown-ups can set Screen Time, the
@@ -106,5 +106,5 @@ Ollie OS's own code is under the [MIT License](LICENSE). It is built from free
 software by many other people (Arch Linux's packages, shim, xorriso and more):
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) says what, under which
 licence, and where the source code is. Ollie OS is not made by or connected with
-Valve, Microsoft, Apple, Mojang, Dell or Nintendo; their names are trademarks of
+Valve, Microsoft, Apple, Dell or Nintendo; their names are trademarks of
 their owners. Only use games you own.

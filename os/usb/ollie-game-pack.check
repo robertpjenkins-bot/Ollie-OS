@@ -8,7 +8,7 @@ fixed() { echo "FIXED $*"; }
 
 # The programs: there, runnable, and bash finds no mistakes in them.
 bad=""
-for f in /usr/local/bin/ollie-{steam,speed-boost,minecraft,startup-sound,os-update,colours,settings,welcome,parent,screen-time,timesup,typing-scanner,scanner-notes,firefox,update-checker} \
+for f in /usr/local/bin/ollie-{steam,speed-boost,startup-sound,os-update,colours,settings,welcome,parent,screen-time,timesup,typing-scanner,scanner-notes,firefox,update-checker} \
     /usr/local/lib/ollie/{speed-boost-hook,boot-splash}; do
     [[ -x $f ]] && bash -n "$f" 2>/dev/null || bad+=" ${f##*/}"
 done

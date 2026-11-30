@@ -16,12 +16,5 @@ while IFS= read -r line; do
         (/usr/local/bin/ollie-trophy "${t[@]}" >/dev/null 2>&1 &)
         ;;
     *"OLLIE-ACTION steam"*) (setsid /usr/local/bin/ollie-steam --game-mode >/dev/null 2>&1 &) ;;
-    *"OLLIE-ACTION supertuxkart"*)
-        if command -v supertuxkart >/dev/null; then
-            (setsid supertuxkart >/dev/null 2>&1 &)
-        else
-            (setsid konsole -e bash -c 'printf "\n\e[1m  Getting SuperTuxKart (free, only this once)\e[0m\n\n"; sudo -n pacman -S --needed --noconfirm supertuxkart || sudo -n pacman -Syu --needed --noconfirm supertuxkart; command -v supertuxkart >/dev/null && (setsid supertuxkart >/dev/null 2>&1 &); sleep 2' >/dev/null 2>&1 &)
-        fi
-        ;;
     esac
 done < <(qml6 /usr/local/share/ollie/coop.qml -- "pads=$pads" 2>&1)

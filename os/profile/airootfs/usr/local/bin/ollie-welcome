@@ -1,6 +1,6 @@
 #!/bin/bash
 # Ollie OS Welcome: big buttons for what you'd do first — install games,
-# Minecraft, change the background, colours and settings, fix a problem,
+# change the background, colours and settings, fix a problem,
 # update. It opens by itself the first time Ollie OS starts (and every time
 # if its tick box says so). The window is welcome.qml.
 #   ollie-welcome [--at-login]
@@ -79,7 +79,6 @@ while IFS= read -r line; do
     "open library") open /usr/local/bin/ollie-games ;;
     "open gamehub") open /usr/local/bin/ollie-gamehub ;;
     "open appcenter") open /usr/local/bin/ollie-appcenter ;;
-    "open minecraft") open /usr/local/bin/ollie-minecraft ;;
     "open paint") open /usr/local/bin/ollie-paint ;;
     "open mouse") open /usr/local/bin/ollie-mouse ;;
     "open background") open /usr/local/bin/ollie-wallpaper-maker ;;

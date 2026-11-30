@@ -6,7 +6,7 @@
 #   ollie-playtime           the Play Time window (playtime.qml): this week,
 #                            day by day and game by game
 #   ollie-playtime --close   closes the game being played (the Quick Menu)
-# Games: Steam's, the App Center's and other Flathub games, Minecraft, retro
+# Games: Steam's, the App Center's and other Flathub games, retro
 # games (RetroArch, Dolphin, PCSX2), Windows games (Oliver, Wine), and Ollie
 # OS's own games. Kept in ~/.local/share/ollie/playtime/DATE.tsv (TIME TAB
 # GAME, a line a minute). While a game that is not one of Ollie OS's is
@@ -34,8 +34,8 @@ flatpak_name() {
     done
     echo "${1##*.}"
 }
-# Flathub apps that are games (Minecraft, the App Center's games, emulators).
-readonly FLATPAK_GAMES='^(com\.mojang\.Minecraft|net\.supertuxkart\.SuperTuxKart|net\.sourceforge\.ExtremeTuxRacer|com\.agateau\.PixelWheels|org\.luanti\.luanti|net\.minetest\.Minetest|org\.openttd\.OpenTTD|com\.simutrans\.Simutrans|org\.supertuxproject\.SuperTux|com\.frogatto\.Frogatto|org\.neverball\.Neverball|com\.play0ad\.zeroad|com\.github\.Anuken\.Mindustry|io\.github\.yairm210\.unciv|org\.wesnoth\.Wesnoth|org\.frozen_bubble\.frozen-bubble|org\.hedgewars\.Hedgewars|org\.gnome\.(Chess|Sudoku|Mines)|org\.DolphinEmu\.dolphin-emu|net\.pcsx2\.PCSX2|com\.heroicgameslauncher\.hgl)$'
+# Flathub apps that are games (the App Center's games, emulators).
+readonly FLATPAK_GAMES='^(net\.sourceforge\.ExtremeTuxRacer|com\.agateau\.PixelWheels|org\.luanti\.luanti|net\.minetest\.Minetest|org\.openttd\.OpenTTD|com\.simutrans\.Simutrans|com\.frogatto\.Frogatto|org\.neverball\.Neverball|com\.play0ad\.zeroad|com\.github\.Anuken\.Mindustry|io\.github\.yairm210\.unciv|org\.wesnoth\.Wesnoth|org\.frozen_bubble\.frozen-bubble|org\.hedgewars\.Hedgewars|org\.gnome\.(Chess|Sudoku|Mines)|org\.DolphinEmu\.dolphin-emu|net\.pcsx2\.PCSX2|com\.heroicgameslauncher\.hgl)$'
 # Ollie OS's own games: their window, and their name.
 readonly OLLIE_GAMES='typing.qml:Typing Game|pet.qml:Ollie Pet|codequest.qml:Coding Quest|mathquest.qml:Math Quest|spelling.qml:Spelling Bee|coop.qml:Couch Co-op|arcade.qml:Ollie Arcade'
 
@@ -48,7 +48,6 @@ now_playing() {
     while read -r id; do
         [[ $id =~ $FLATPAK_GAMES ]] && { printf 'outside\t%s\n' "$(flatpak_name "$id")"; return; }
     done < <(flatpak ps --columns=application 2>/dev/null)
-    pgrep -u "$UID" -f 'minecraft-launcher|net\.minecraft\.client' >/dev/null && { printf 'outside\tMinecraft\n'; return; }
     line="$(pgrep -u "$UID" -a -x retroarch | head -n 1)"
     if [[ -n $line ]]; then
         f="${line##* }"
@@ -75,7 +74,6 @@ if [[ ${1:-} == --close ]]; then
     pkill -TERM -u "$UID" -x retroarch
     pkill -TERM -u "$UID" -x dolphin-emu
     pkill -TERM -u "$UID" -x pcsx2-qt
-    pkill -TERM -u "$UID" -f 'net\.minecraft\.client'
     command -v wineserver >/dev/null && pgrep -u "$UID" -x wineserver >/dev/null && wineserver -k 2>/dev/null
     exit 0
 fi

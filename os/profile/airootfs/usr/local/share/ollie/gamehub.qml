@@ -47,7 +47,6 @@ ApplicationWindow {
         { name: "App Center", emoji: "", icon: "appcenter", run: "ollie-appcenter", note: "Free games, one click" },
         { name: "Epic & GOG games", emoji: "", icon: "", run: "heroic", note: "Free games every week (Heroic)" },
         { name: "Steam Store", emoji: "", icon: "", run: "steam-store", note: "Buy and get games" },
-        { name: "Minecraft", emoji: "", icon: "", run: "ollie-minecraft", note: "Play Minecraft" },
         { name: "Play Time", emoji: "", icon: "playtime", run: "ollie-playtime", note: "How long you played" },
         { name: "Trophies", emoji: "", icon: "trophies", run: "ollie-trophies", note: "Your trophies" }
     ]

@@ -128,7 +128,7 @@ echo "== The Game Pack"
 for p in gamemode lib32-gamemode mangohud lib32-mangohud plymouth libinput; do
     check "package $p" pkg "$p"
 done
-for f in steam speed-boost minecraft startup-sound os-update colours settings welcome parent screen-time \
+for f in steam speed-boost startup-sound os-update colours settings welcome parent screen-time \
     timesup typing-scanner scanner-notes firefox update-checker; do
     check "/usr/local/bin/ollie-$f is executable" test -x "$r/usr/local/bin/ollie-$f"
 done

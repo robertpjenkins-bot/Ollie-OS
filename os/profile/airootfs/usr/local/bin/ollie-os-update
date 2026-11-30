@@ -59,7 +59,7 @@ say "Ollie OS's start-up animation"
 sudo -n /usr/local/lib/ollie/boot-splash && echo "  On."
 
 if have flatpak; then
-    say "Updating apps from Flathub (Minecraft and others)"
+    say "Updating apps from Flathub"
     sudo -n flatpak update -y --noninteractive --system 2>/dev/null
     flatpak update -y --noninteractive --user 2>/dev/null
 fi

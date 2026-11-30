@@ -34,7 +34,7 @@ ApplicationWindow {
         ["cat", "dog", "sun", "run", "fun", "hat", "box", "red", "big", "sky", "cup", "pig", "bus", "map", "egg", "win", "jam", "fox", "zip", "yes"],
         ["game", "jump", "frog", "cake", "star", "fish", "blue", "ship", "moon", "tree", "bike", "rock", "snow", "duck", "king", "lava", "gold", "door", "play", "cube"],
         ["apple", "pizza", "robot", "tiger", "candy", "ghost", "magic", "steam", "ninja", "dragon", "planet", "rocket", "turtle", "castle", "button", "laptop", "cookie", "banana", "jungle", "puzzle"],
-        ["dinosaur", "keyboard", "computer", "treasure", "elephant", "minecraft", "spaceship", "chocolate", "volcano", "adventure", "pineapple", "butterfly", "controller", "lightning", "waterfall"]
+        ["dinosaur", "keyboard", "computer", "treasure", "elephant", "rainbow", "spaceship", "chocolate", "volcano", "adventure", "pineapple", "butterfly", "controller", "lightning", "waterfall"]
     ]
     property var falling: []      // {id, text, x, y}
     property int nextId: 0

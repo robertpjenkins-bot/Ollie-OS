@@ -13,7 +13,7 @@
 #   Ollie-OS-Discover-Updater-x86_64.AppImage     adds Discover, the app store, with Flathub
 #   Ollie-OS-Wallpaper-Maker-Updater-x86_64.AppImage adds Wallpaper Maker (your name, or a drawing)
 #   Ollie-OS-Download-Tracker-Updater-x86_64.AppImage adds Download Tracker (biobro's GitHub downloads)
-#   Ollie-OS-Game-Pack-Updater-x86_64.AppImage   adds the Game Pack: Game Mode, Speed Boost, FPS, Minecraft, Settings...
+#   Ollie-OS-Game-Pack-Updater-x86_64.AppImage   adds the Game Pack: Game Mode, Speed Boost, FPS, Settings...
 #   Ollie-OS-Update-Publisher-x86_64.AppImage    for biobro: publishes an update the Update Checker tells everyone about
 #   Ollie-OS-Fun-Pack-Updater-x86_64.AppImage    adds Games (drop in ROMs and ISOs), Ollie Finder, Typing Game, Ollie Pet
 #   Ollie-OS-Builder-x86_64.AppImage        builds a brand-new ISO on the computer
@@ -296,15 +296,15 @@ build_tracker_updater() {
 }
 build_tracker_updater
 # The Game Pack: Steam in Game Mode, Speed Boost, the FPS counter, controllers,
-# Minecraft, the start-up animation and sound, Welcome, Ollie OS Settings
+# the start-up animation and sound, Welcome, Ollie OS Settings
 # (colours, Screen Time, the Typing Scanner) and Update Ollie OS, which opens
 # next to get the packages they use.
 game_pack_files() { # game_pack_files: its files, into files=()
     local f air="$os/profile/airootfs"
-    for f in usr/local/bin/ollie-{steam,speed-boost,minecraft,startup-sound,os-update,colours,settings,welcome,parent,screen-time,timesup,typing-scanner,scanner-notes,firefox,update-checker,overlay,recovery} \
+    for f in usr/local/bin/ollie-{steam,speed-boost,startup-sound,os-update,colours,settings,welcome,parent,screen-time,timesup,typing-scanner,scanner-notes,firefox,update-checker,overlay,recovery} \
         usr/local/lib/ollie/{speed-boost-hook,boot-splash,recovery-helper,recovery-cleanup} usr/local/share/ollie/{welcome.qml,Confetti.qml,settings.qml,timesup.qml,updates.qml,recovery.qml,scanner-words.txt} \
-        usr/local/share/applications/{steam,firefox}.desktop usr/share/applications/ollie-{minecraft,os-update,welcome,settings,scanner-notes,update-checker,recovery}.desktop \
-        usr/share/icons/hicolor/scalable/apps/ollie-minecraft.svg etc/xdg/autostart/ollie-{welcome,startup-sound}.desktop \
+        usr/local/share/applications/{steam,firefox}.desktop usr/share/applications/ollie-{os-update,welcome,settings,scanner-notes,update-checker,recovery}.desktop \
+        etc/xdg/autostart/ollie-{welcome,startup-sound}.desktop \
         etc/systemd/user/ollie-speed-boost.service etc/systemd/user/ollie-update-checker.{service,timer} etc/systemd/system/ollie-recovery-cleanup.{service,timer} etc/systemd/system/ollie-{screen-time,typing-scanner}.service \
         etc/systemd/system/multi-user.target.wants/ollie-{screen-time,typing-scanner}.service \
         etc/gamemode.ini etc/environment.d/20-ollie-games.conf etc/udev/rules.d/71-ollie-controllers.rules etc/udev/rules.d/72-ollie-typing-scanner.rules \
@@ -324,7 +324,7 @@ build_game_pack_updater() {
         return 0
     }
     build_apps_updater Ollie-OS-Game-Pack-Updater-x86_64.AppImage "Ollie OS Game Pack Updater" \
-        "the Game Pack (Game Mode, Speed Boost, FPS counter, Minecraft, Welcome, Settings, Screen Time, Typing Scanner, Firefox password, Recovery Mode)" \
+        "the Game Pack (Game Mode, Speed Boost, FPS counter, Welcome, Settings, Screen Time, Typing Scanner, Firefox password, Recovery Mode)" \
         /usr/local/bin/ollie-os-update ollie-game-pack.after-install "${files[@]}"
 }
 build_game_pack_updater
@@ -391,7 +391,9 @@ gone_files() { # gone_files DIR: the list, as DIR/../remove
         /etc/systemd/system/ollie-windows-{boot,finish,plan}.service \
         /etc/systemd/system/multi-user.target.wants/ollie-windows-{boot,finish,plan}.service \
         /etc/xdg/autostart/ollie-windows-install.desktop /boot/loader/entries/windows.conf /boot/ollie-windows-plan \
-        /etc/ollie/windows /var/lib/ollie/windows-{10.iso,11.iso,account,firstboot} >"$1/../remove"
+        /etc/ollie/windows /var/lib/ollie/windows-{10.iso,11.iso,account,firstboot} \
+        /usr/local/bin/ollie-minecraft /usr/share/applications/ollie-minecraft.desktop \
+        /usr/share/icons/hicolor/scalable/apps/ollie-minecraft.svg /usr/share/icons/hicolor/{256x256,128x128,64x64,48x48}/apps/ollie-minecraft.png >"$1/../remove"
 }
 build_fun_pack_updater() {
     local files=()

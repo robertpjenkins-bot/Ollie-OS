@@ -33,7 +33,7 @@ Window {
             }
         }
         Text { text: "The fun gaming computer, made by biobro"; color: "#F4EFE6"; font.family: "Noto Serif"; font.pixelSize: 40 }
-        Text { text: "Steam · Minecraft · retro games · Ollie Pet · Coding Quest · Math Quest · and more"; color: "#A9ABB2"; font.pixelSize: 26; topPadding: 6 }
+        Text { text: "Steam · retro games · Ollie Pet · Coding Quest · Math Quest · and more"; color: "#A9ABB2"; font.pixelSize: 26; topPadding: 6 }
     }
     Row {
         x: 92; y: 400

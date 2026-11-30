@@ -12,7 +12,7 @@ dropped on the window, and starts a game.
                               libretro's free collection (thumbnails.libretro.com),
                               kept next to each file as NAME.png
 
-Games: Steam's installed games, the apps menu's games (Minecraft too), and the
+Games: Steam's installed games, the apps menu's games, and the
 files in ~/Games. Only the person's own game files: nothing is downloaded but
 the emulators, from the Arch Linux servers (PlayStation 2: from Flathub).
 """
@@ -148,7 +148,7 @@ def icon_path(name):
 
 
 def app_games():
-    """Games in the apps menu (Minecraft, Flathub games, SuperTuxKart...)."""
+    """Games in the apps menu (Flathub games...)."""
     seen, games = set(), []
     dirs = [HOME + "/.local/share/applications", "/usr/local/share/applications", "/usr/share/applications",
             HOME + "/.local/share/flatpak/exports/share/applications", "/var/lib/flatpak/exports/share/applications"]
@@ -170,7 +170,7 @@ def app_games():
             if base.startswith(("steam", "ollie-games", "ollie-typing", "ollie-pet")):
                 continue
             games.append({"key": "app:" + f, "name": e.get("Name", base), "kind": "app", "system": "App",
-                          "emoji": "⛏️" if "minecraft" in base.lower() else "🕹️", "cover": icon_path(e.get("Icon", ""))})
+                          "emoji": "🕹️", "cover": icon_path(e.get("Icon", ""))})
     return games
 
 
