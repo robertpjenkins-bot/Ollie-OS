@@ -17,6 +17,22 @@ for done in /var/lib/ollie/setup-done "$BOOTMNT/ollie-account.conf" "$BOOTMNT/ol
     [[ -e "$done" ]] && exit 0
 done
 
+# From the USB (the live system), first: the language, then how to install
+# Ollie OS on this computer (ollie-install-gui --first-start: a size of a drive,
+# keeping what is on it, or the whole drive). After installing, the computer
+# restarts into the installed Ollie OS. Cancel: not now, on to the questions
+# below. Asked once each time it starts.
+asked="${XDG_RUNTIME_DIR:-/tmp}/ollie-first-start-asked"
+if [[ -d /run/archiso && ! -e $asked ]]; then
+    : >"$asked"
+    code="$(kdialog --title "Ollie OS" --geometry 460x440 --radiolist "Which language?
+(You can change it later in Ollie OS Settings.)" \
+        en "English" on es "Español" off fr "Français" off de "Deutsch" off pt "Português" off \
+        it "Italiano" off nl "Nederlands" off pl "Polski" off sv "Svenska" off ja "日本語" off zh "中文" off)"
+    [[ -n $code ]] && (setsid /usr/local/bin/ollie-language "$code" >/dev/null 2>&1 &)
+    /usr/local/bin/ollie-install-gui --first-start
+fi
+
 skip() {
     sudo -n /usr/local/bin/ollie-set-account --skip
     exit 0

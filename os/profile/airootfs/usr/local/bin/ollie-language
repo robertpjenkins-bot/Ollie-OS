@@ -9,6 +9,20 @@
 set -uo pipefail
 declare -A LOCALE=([en]=en_US [es]=es_ES [fr]=fr_FR [de]=de_DE [pt]=pt_BR [it]=it_IT [nl]=nl_NL [pl]=pl_PL [sv]=sv_SE [ja]=ja_JP [zh]=zh_CN)
 declare -A FIREFOX=([en]="" [es]=es-es [fr]=fr [de]=de [pt]=pt-br [it]=it [nl]=nl [pl]=pl [sv]=sv-se [ja]=ja [zh]=zh-cn)
+# ollie-language --into DIR   (root, by the installers) the installed Ollie OS
+#                            in DIR gets this one's language (chosen at the
+#                            first start): its locale, and KDE's default
+if [[ ${1:-} == --into ]]; then
+    dir=${2:?} code="$(cat /etc/ollie/language 2>/dev/null)"
+    [[ -n $code && -n ${LOCALE[$code]:-} && $code != en ]] || exit 0
+    loc="${LOCALE[$code]}.UTF-8"
+    sed -i "s/^#\\s*\\($loc UTF-8\\)/\\1/" "$dir/etc/locale.gen"
+    grep -q "^$loc UTF-8" "$dir/etc/locale.gen" || echo "$loc UTF-8" >>"$dir/etc/locale.gen"
+    echo "LANG=$loc" >"$dir/etc/locale.conf"
+    mkdir -p "$dir/etc/ollie" "$dir/etc/xdg" && echo "$code" >"$dir/etc/ollie/language"
+    printf '[Translations]\nLANGUAGE=%s\n\n[Formats]\nLANG=%s\n' "${LOCALE[$code]%_*}" "$loc" >"$dir/etc/xdg/plasma-localerc"
+    exit 0
+fi
 if [[ ${1:-} == --system ]]; then
     code=${2:-}
     [[ -n ${LOCALE[$code]:-} && $EUID -eq 0 ]] || exit 2

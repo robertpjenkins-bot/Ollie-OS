@@ -270,6 +270,8 @@ echo ollie >"$TARGET/etc/hostname"
 if tz="$(readlink "${newer%/}/etc/localtime" 2>/dev/null)"; then ln -sf "$tz" "$TARGET/etc/localtime"; fi
 sed -i 's/^#\(en_US.UTF-8 UTF-8\)/\1/' "$TARGET/etc/locale.gen"
 echo LANG=en_US.UTF-8 >"$TARGET/etc/locale.conf"
+# The language chosen at the first start (English otherwise).
+/usr/local/bin/ollie-language --into "$TARGET" || true
 
 # The accounts of this Ollie OS, with their passwords (or none), and whether
 # it logs in by itself or shows the login screen.

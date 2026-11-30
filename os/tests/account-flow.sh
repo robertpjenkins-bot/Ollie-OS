@@ -163,10 +163,31 @@ wait_for() { # wait_for NAME SECONDS REGEX
 start_vm
 echo "started the virtual machine ($mode)"
 
-if wait_for welcome 420 'Welcome to Ollie|Create your username'; then
-    pass "first start shows the Welcome window asking to create a username and password"
+# From the USB, the first start asks the language (Enter: English) and how to
+# install Ollie OS (Escape: not now) before the username and password.
+asked_language=false asked_install=false at_welcome=false
+for ((t = 0; t <= 420; t += 10)); do
+    screen="$(read_screen welcome)"
+    if grep -qiE 'Which language' <<<"$screen" && ! $asked_language; then
+        asked_language=true
+        sleep 2
+        press_enter
+    elif grep -qiE 'How should Ollie OS go|Take the whole drive' <<<"$screen" && ! $asked_install; then
+        asked_install=true
+        sleep 2
+        press_escape
+    elif grep -qiE 'Create your username|Welcome to Ollie OS!' <<<"$screen"; then
+        at_welcome=true
+        break
+    fi
+    sleep 10
+done
+if $asked_language; then pass "first start asks the language first"; else fail "first start asks the language first"; fi
+if $asked_install; then pass "then how to install Ollie OS (32, 64, 128 GB, 1 TB, the whole drive, custom)"; else fail "then how to install Ollie OS (32, 64, 128 GB, 1 TB, the whole drive, custom)"; fi
+if $at_welcome; then
+    pass "then (not now) the Welcome window asking to create a username and password"
 else
-    fail "first start shows the Welcome window asking to create a username and password"
+    fail "then (not now) the Welcome window asking to create a username and password"
 fi
 
 sleep 3
@@ -202,6 +223,7 @@ for _ in 1 2 3; do
 done
 if $at_login; then
     pass "Ollie OS goes to the login screen, showing $USERNAME"
+    if read_screen login-recovery | grep -qiE 'Recovery ?Mode'; then pass "the login screen has the Recovery Mode button"; else fail "the login screen has the Recovery Mode button"; fi
 else
     fail "Ollie OS goes to the login screen, showing $USERNAME"
 fi

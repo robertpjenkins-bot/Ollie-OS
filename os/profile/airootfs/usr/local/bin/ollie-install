@@ -210,6 +210,8 @@ echo "$hostname" >"$TARGET/etc/hostname"
 ln -sf "/usr/share/zoneinfo/$timezone" "$TARGET/etc/localtime"
 sed -i 's/^#\(en_US.UTF-8 UTF-8\)/\1/' "$TARGET/etc/locale.gen"
 echo LANG=en_US.UTF-8 >"$TARGET/etc/locale.conf"
+# The language chosen at the first start (English otherwise).
+/usr/local/bin/ollie-language --into "$TARGET" || true
 
 root_uuid="$(blkid -s UUID -o value "$root_part")"
 
