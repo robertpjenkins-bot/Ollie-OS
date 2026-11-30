@@ -1,0 +1,10 @@
+[Unit]
+Description=Recovery Mode button on the login screen
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ollie/login-recovery-button
+
+[Install]
+WantedBy=multi-user.target

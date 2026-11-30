@@ -8,3 +8,4 @@ Icon=ollie-recovery
 Categories=System;
 Keywords=recovery;update;upgrade;iso;reinstall;restore;
 Terminal=false
+NoDisplay=true

@@ -30,6 +30,7 @@ efibootmgr
 sbsigntools
 mokutil
 rsync
+squashfs-tools
 pciutils
 usbutils
 vulkan-tools

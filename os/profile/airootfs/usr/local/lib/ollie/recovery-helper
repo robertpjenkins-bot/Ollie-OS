@@ -133,10 +133,20 @@ free=$(df -B1 --output=avail / | tail -n 1)
 btrfs subvolume create "$R/top/@new" >/dev/null || fail "Could not make room for the new Ollie OS."
 new=$R/top/@new
 
-p 3 "Copying the new Ollie OS (this takes a few minutes)"
-rsync -aAXH --info=progress2 --no-inc-recursive --exclude=/boot/ "$R/sfs/" "$new/" 2>>/var/log/ollie-recovery.log |
-    stdbuf -o0 tr '\r' '\n' | awk -v f="$progress" '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+%$/) {p = int(3 + $i * 67 / 100); if (p != last) {print "P " p " Copying the new Ollie OS" >>f; fflush(f); last = p}}}'
-((PIPESTATUS[0] == 0)) || fail "Copying the new Ollie OS failed (is the drive full?)."
+p 3 "Unpacking the new Ollie OS (a few minutes)"
+if command -v unsquashfs >/dev/null; then
+    # Straight from the ISO's system file, on all the processor's cores at
+    # once: much quicker than copying it file by file.
+    unsquashfs -f -percentage -d "$new" "$sfs" 2>>"$LOG" |
+        awk -v f="$progress" '/^[0-9]+$/ {p = int(3 + $1 * 67 / 100); if (p != last) {print "P " p " Unpacking the new Ollie OS" >>f; fflush(f); last = p}}'
+    ((PIPESTATUS[0] == 0)) || fail "Unpacking the new Ollie OS failed (is the drive full?)."
+    # (The start-up files live on the start-up partition, not in here.)
+    find "$new/boot" -mindepth 1 -delete 2>/dev/null
+else
+    rsync -aAXH --info=progress2 --no-inc-recursive --exclude=/boot/ "$R/sfs/" "$new/" 2>>"$LOG" |
+        stdbuf -o0 tr '\r' '\n' | awk -v f="$progress" '{for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+%$/) {p = int(3 + $i * 67 / 100); if (p != last) {print "P " p " Copying the new Ollie OS" >>f; fflush(f); last = p}}}'
+    ((PIPESTATUS[0] == 0)) || fail "Copying the new Ollie OS failed (is the drive full?)."
+fi
 mkdir -p "$new/boot"
 
 p 72 "Keeping a good copy for The Fixer"

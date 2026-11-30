@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Ollie OS Recovery Mode
+Comment=Put a newer Ollie OS over this one, keeping your files
+Exec=/usr/local/bin/ollie-recovery-session
+DesktopNames=KDE

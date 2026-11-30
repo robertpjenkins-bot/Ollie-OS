@@ -1,0 +1,10 @@
+#!/bin/bash
+# Recovery Mode straight from the login screen (its Recovery Mode button picks
+# this session, /usr/share/wayland-sessions/ollie-recovery.desktop): only the
+# Recovery Mode window, nothing else starts, so it opens in seconds. Closing it
+# goes back to the login screen.
+# The login screen remembers the last session: the next login is the normal
+# desktop again.
+sudo -n sed -i 's|^Session=.*ollie-recovery.*|Session=/usr/share/wayland-sessions/plasma.desktop|' /var/lib/sddm/state.conf 2>/dev/null
+export XDG_CURRENT_DESKTOP=KDE QT_QPA_PLATFORM=wayland
+exec dbus-run-session kwin_wayland --no-lockscreen --exit-with-session /usr/local/bin/ollie-recovery

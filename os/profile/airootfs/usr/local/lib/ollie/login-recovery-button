@@ -1,0 +1,68 @@
+#!/bin/bash
+# Puts a "Recovery Mode" button on the login screen, next to Sleep, Restart and
+# Shut Down (KDE's Breeze login screen, /usr/share/sddm/themes/breeze/Main.qml).
+# It picks the "Ollie OS Recovery Mode" session
+# (/usr/share/wayland-sessions/ollie-recovery.desktop): type your password and
+# Recovery Mode opens instead of the desktop. Run at every start, before the
+# login screen (ollie-login-recovery-button.service), so it is back after an
+# update of the login screen. Changes nothing when it is there already.
+#   login-recovery-button [MAIN.QML]
+set -uo pipefail
+f="${1:-/usr/share/sddm/themes/breeze/Main.qml}"
+[[ -f $f ]] || exit 0
+grep -q 'ollie-recovery' "$f" && exit 0
+python3 -I - "$f" <<'PY'
+import re, sys
+path = sys.argv[1]
+src = open(path, encoding="utf-8").read()
+button = '''ActionButton {
+                        icon.name: "ollie-recovery"
+                        text: "Recovery Mode"
+                        onClicked: {
+                            // The "Ollie OS Recovery Mode" session (ollie-recovery.desktop).
+                            for (let i = 0; i < sessionModel.rowCount(); i++) {
+                                const at = sessionModel.index(i, 0);
+                                for (let r = 257; r <= 270; r++) {
+                                    if (String(sessionModel.data(at, r)).indexOf("ollie-recovery") >= 0) {
+                                        sessionButton.currentIndex = i;
+                                        r = 999;
+                                        i = 999;
+                                    }
+                                }
+                            }
+                            root.notificationMessage = "Recovery Mode: type your password and press Enter";
+                        }
+                    }'''
+out, pos, n = [], 0, 0
+for m in re.finditer(r'onClicked:\s*sddm\.powerOff\(\)', src):
+    start = src.rfind('ActionButton {', 0, m.start())
+    if start < pos:
+        continue
+    # the end of this ActionButton { ... }
+    depth, i = 0, start
+    while i < len(src):
+        if src[i] == '{':
+            depth += 1
+        elif src[i] == '}':
+            depth -= 1
+            if depth == 0:
+                break
+        i += 1
+    end = i + 1
+    rest = src[end:]
+    gap = len(rest) - len(rest.lstrip())
+    nxt = rest[gap:gap + 1]
+    if nxt == ',':
+        out.append(src[pos:end + gap + 1] + '\n                    ' + button + ',')
+        pos = end + gap + 1
+    elif nxt == ']':
+        out.append(src[pos:end] + ',\n                    ' + button)
+        pos = end
+    else:
+        continue
+    n += 1
+out.append(src[pos:])
+if n:
+    open(path, 'w', encoding="utf-8").write(''.join(out))
+print("login screen: Recovery Mode button added in %d places" % n)
+PY
