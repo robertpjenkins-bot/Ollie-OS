@@ -1,8 +1,8 @@
 // Recovery Mode (ollie-recovery): pick an ISO file and press Write to put it
 // over this Ollie OS, for getting newer versions. Then: is it an Ollie OS
-// version? If yes, keep your files, username and passwords, Wi-Fi and
-// website logins (everything comes along to the new version except the OS
-// itself), or start fresh. If not, it erases the whole drive and writes the
+// version? If yes, keep your files, apps and Firefox logins (the new version
+// starts like new, with the first-start questions; no settings come along),
+// or start fresh. If not, it erases the whole drive and writes the
 // ISO over it. Starting fresh and erasing need the parent PIN, if there is one.
 // Says on the console: OLLIE-ACTION start keep|fresh|erase FILE, restart.
 // Reads how it goes from the progress file (recovery-helper's lines).
@@ -137,9 +137,9 @@ ApplicationWindow {
         ColumnLayout {
             visible: win.page === "keep"
             spacing: 14
-            Words { text: "Keep your files, username and password, Wi-Fi passwords and website logins?"; font.pixelSize: 21; font.bold: true }
-            Words { text: "Yes takes everything with you to the new version: only Ollie OS itself is new. Your games, pictures, settings and apps stay."; font.pixelSize: 15; color: palette.placeholderText }
-            Big { text: "Yes, keep everything"; highlighted: true; onClicked: win.start("keep") }
+            Words { text: "Keep your files, apps and Firefox logins?"; font.pixelSize: 21; font.bold: true }
+            Words { text: "The new version starts like new: it asks the language and your username and password again, and settings and Wi-Fi start over. Your files, apps, games and Firefox's saved passwords and logins come along to your new account."; font.pixelSize: 15; color: palette.placeholderText }
+            Big { text: "Yes, keep my files, apps and logins"; highlighted: true; onClicked: win.start("keep") }
             Big { text: "No, start fresh (your files are erased)"; onClicked: win.start("fresh") }
             Button { text: "← Back"; Layout.alignment: Qt.AlignHCenter; onClicked: win.page = "ask" }
         }
@@ -186,7 +186,7 @@ ApplicationWindow {
             spacing: 14
             Words { text: (win.newVersion ? "Ollie OS " + win.newVersion : "The new Ollie OS") + " is ready"; font.pixelSize: 24; font.bold: true; color: "#257A78" }
             Words {
-                text: win.mode === "keep" ? "Restart to start it. Everything of yours comes along. (If something is wrong with it, pick \"Ollie OS (before the update)\" on the start-up menu in the first 10 minutes.)"
+                text: win.mode === "keep" ? "Restart to start it. It asks the language and your username and password, then your files, apps and Firefox logins are there. (If something is wrong with it, pick \"Ollie OS (before the update)\" on the start-up menu in the first 10 minutes.)"
                     : "Restart to start it. It asks you to make a username and password, like the first time."
                 font.pixelSize: 15; color: palette.placeholderText
             }

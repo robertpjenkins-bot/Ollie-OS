@@ -34,6 +34,35 @@ login_screen_for() { # login_screen_for NAME
     chown -R sddm:sddm /var/lib/sddm 2>/dev/null || true
 }
 
+# After Recovery Mode: the files, apps and Firefox logins kept from the old
+# Ollie OS (recovery-helper, /home/.ollie-kept/NAME) go to the first account
+# made: the old account of the same name, else the oldest one (not the setup
+# account "ollie" if there is another).
+readonly KEPT=/home/.ollie-kept
+bring_kept() { # bring_kept NAME
+    local who="" home group n
+    [[ -d $KEPT ]] || return 0
+    home="$(getent passwd "$1" | cut -d: -f6)"
+    group="$(id -gn "$1")"
+    [[ -d $home ]] || return 0
+    if [[ -d $KEPT/$1 ]]; then
+        who=$1
+    else
+        while IFS= read -r n; do
+            [[ -d $KEPT/$n ]] || continue
+            [[ -z $who || $who == ollie ]] && who=$n
+            [[ $n != ollie ]] && break
+        done <"$KEPT/order"
+    fi
+    [[ -n $who ]] || return 0
+    cp -a --reflink=auto "$KEPT/$who/." "$home/" || true
+    chown -R "$1:$group" "$home" || true
+    rm -rf "${KEPT:?}/$who"
+    sed -i "/^$who\$/d" "$KEPT/order" 2>/dev/null || true
+    # (The others stay for the next account; once all are taken, it goes.)
+    [[ -n "$(ls -A "$KEPT" | grep -vx order)" ]] || rm -rf "${KEPT:?}"
+}
+
 mark_done() {
     mkdir -p /var/lib/ollie
     touch /var/lib/ollie/setup-done
@@ -41,6 +70,7 @@ mark_done() {
 
 case "${1:-}" in
 --skip)
+    bring_kept ollie
     mark_done
     write_to_drive ollie-setup-skipped "skipped
 "
@@ -62,6 +92,7 @@ if ! id "$name" &>/dev/null; then
     useradd -m -G wheel,video,audio,input,storage -s /bin/bash -c "$name" "$name"
 fi
 printf '%s:%s\n' "$name" "$pw" | chpasswd
+bring_kept "$name"
 # Their picture on the login screen: the Ollie Pet (unless they have one).
 if [[ -s /usr/local/share/ollie/avatar.png && ! -e /var/lib/AccountsService/icons/$name ]]; then
     install -D -m 0644 /usr/local/share/ollie/avatar.png "/var/lib/AccountsService/icons/$name"
