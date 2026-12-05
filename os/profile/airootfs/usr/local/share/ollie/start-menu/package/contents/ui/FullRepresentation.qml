@@ -30,7 +30,9 @@ EmptyPage {
     bottomPadding: -kickoff.backgroundMetrics.bottomPadding
     readonly property var appletInterface: kickoff
 
-    Layout.minimumWidth: implicitWidth
+    // Ollie OS: a little wider than KDE's, so Recovery Mode fits next to
+    // Shut Down with its words (LeaveButtons.qml).
+    Layout.minimumWidth: implicitWidth + Kirigami.Units.gridUnit * 7
     Layout.minimumHeight: {
         const stackView = normalPage.contentItem as HorizontalStackView
         const basePage = stackView.currentItem as BasePage
