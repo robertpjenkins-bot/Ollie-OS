@@ -20,7 +20,13 @@ var panel = new Panel;
 panel.location = "bottom";
 panel.height = Math.round(gridUnit * 2.6);
 
-var menu = panel.addWidget("org.kde.plasma.kickoff");
+// The start menu: Ollie OS's copy of KDE's, with Recovery Mode next to Shut
+// Down, when it is in place for this KDE (/usr/local/lib/ollie/start-menu).
+var menuType = "org.kde.plasma.kickoff";
+if (typeof knownWidgetTypes !== "undefined" && knownWidgetTypes.indexOf("org.ollieos.kickoff") >= 0) {
+    menuType = "org.ollieos.kickoff";
+}
+var menu = panel.addWidget(menuType);
 menu.currentConfigGroup = ["General"];
 menu.writeConfig("icon", "ollie-os");
 

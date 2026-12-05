@@ -2,11 +2,6 @@
 # Install Ollie OS: the window behind the "Install Ollie OS" icon, like
 # Batocera's "Install on a new disk". Pick the drive, confirm that it will be
 # erased, watch the progress, restart. The work is done by ollie-install.
-#   ollie-install-gui                 the "Install Ollie OS" icon
-#   ollie-install-gui --first-start   the first start's question (ollie-first-setup):
-#                                     32, 64, 128 GB or 1 TB of a drive (keeping
-#                                     what is on it), the whole drive, or a size
-#                                     of your own; Cancel is "not now"
 set -uo pipefail
 
 readonly TITLE="Install Ollie OS"
@@ -78,8 +73,8 @@ parse() { # parse 'KEY="value" ...' (lsblk -P) into f
 }
 nice_fs() { case "$1" in ntfs) echo "Windows (NTFS)" ;; exfat) echo "exFAT" ;; *) echo "Linux ($1)" ;; esac; }
 
-into_folder() { # into_folder [GB]: GB, the size asked at the first start (if it fits)
-    local want_gb="${1:-}" system="" m s line ids=() id items=() best="" best_free=0 free bar pick where folder="" how mnt dir
+into_folder() {
+    local system="" m s line ids=() id items=() best="" best_free=0 free bar pick where folder="" how mnt dir
     local home_bytes gb most sizes=() log rc boot_disk host_disk two="" pick_gb="" time=""
     declare -A text name pdisk pfs freeof
     sudo -n true 2>/dev/null || {
@@ -168,15 +163,7 @@ ${text[$pick]}" \
     sizes+=("$most" "$(size $((most * GB))): as much as the drive has room for$time" off)
     [[ -n ${pick_gb:-} ]] || pick_gb=$most
     for ((m = 0; m < ${#sizes[@]}; m += 3)); do [[ "${sizes[m]}" == "$pick_gb" ]] && sizes[m + 2]=on; done
-    gb=""
-    if [[ -n $want_gb ]]; then
-        if ((want_gb >= least && want_gb <= most)); then
-            gb=$want_gb
-        else
-            kdialog --title "$TITLE" --sorry "$(size $((want_gb * GB))) does not fit on that drive: it has room for $least to $most GB. Pick a size that fits."
-        fi
-    fi
-    [[ -n $gb ]] || gb="$(kdialog --title "$TITLE" --radiolist "How big should installed Ollie OS be? It is one big file on the drive that takes that much of its room (the drive has $(size "$free") free); Steam games and everything you save go in it." "${sizes[@]}")" || exit 0
+    gb="$(kdialog --title "$TITLE" --radiolist "How big should installed Ollie OS be? It is one big file on the drive that takes that much of its room (the drive has $(size "$free") free); Steam games and everything you save go in it." "${sizes[@]}")" || exit 0
 
     boot_disk="$(lsblk -no PKNAME "$(findmnt -no SOURCE "$(readlink -f /run/ollie-bootdir 2>/dev/null || echo /run/archiso/bootmnt)" 2>/dev/null)" 2>/dev/null | head -n 1)"
     host_disk="${pdisk[$pick]}"
@@ -228,25 +215,6 @@ start-up menu: \"Ollie OS (x86_64, UEFI)\".)"; then
 }
 log_file="$log"
 
-# --- The first start's question -----------------------------------------------------
-if [[ ${1:-} == --first-start ]]; then
-    how="$(kdialog --title "$TITLE" --geometry 720x430 --radiolist "How should Ollie OS go on this computer?
-
-The sizes keep everything that is on the drive: Ollie OS gets that much of its room.
-(Cancel: not now, keep using Ollie OS from the USB.)" \
-        32 "32 GB" off \
-        64 "64 GB" on \
-        128 "128 GB" off \
-        1000 "1 TB" off \
-        whole "Take the whole drive (everything on it is erased)" off \
-        custom "Custom: pick the drive and the size" off)" || exit 0
-    case "$how" in
-    32 | 64 | 128 | 1000) into_folder "$how" ;;
-    custom) into_folder ;;
-    whole) ;;
-    *) exit 0 ;;
-    esac
-else
 how="$(kdialog --title "$TITLE" --geometry 700x300 --radiolist "Install Ollie OS, so all of a drive's room is Ollie OS's: Steam games and
 everything you save go there, and it starts by itself.
 
@@ -254,7 +222,6 @@ How?" \
     folder "Into a drive or a folder on one, keeping everything on it (the drive Ollie OS runs from too)" on \
     whole "Onto a whole drive, erasing it: Ollie OS gets all of it (like Batocera's \"Install on a new disk\")" off)" || exit 0
 [[ $how == folder ]] && into_folder
-fi
 
 kdialog --title "$TITLE" --yes-label "Choose a drive" --no-label "Cancel" --yesno \
     "Install Ollie OS onto a whole drive of this computer, so it starts without the USB.

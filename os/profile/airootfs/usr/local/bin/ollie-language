@@ -29,10 +29,17 @@ if [[ ${1:-} == --system ]]; then
     loc="${LOCALE[$code]}.UTF-8"
     sed -i "s/^#\\s*\\($loc UTF-8\\)/\\1/" /etc/locale.gen
     grep -q "^$loc UTF-8" /etc/locale.gen || echo "$loc UTF-8" >>/etc/locale.gen
+    mkdir -p /etc/ollie /etc/xdg && echo "$code" >/etc/ollie/language
+    # New accounts (and the ones made after Recovery Mode) start in it too.
+    if [[ $code == en ]]; then
+        rm -f /etc/xdg/plasma-localerc
+    else
+        printf '[Translations]\nLANGUAGE=%s\n\n[Formats]\nLANG=%s\n' "${LOCALE[$code]%_*}" "$loc" >/etc/xdg/plasma-localerc
+    fi
     locale-gen >/dev/null 2>&1
-    mkdir -p /etc/ollie && echo "$code" >/etc/ollie/language
-    # Firefox in the language (Update Ollie OS gets it later if this cannot now).
-    [[ -n ${FIREFOX[$code]} ]] && pacman -S --needed --noconfirm "firefox-i18n-${FIREFOX[$code]}" >/dev/null 2>&1
+    # Firefox in the language, in the background (it is a download; Update
+    # Ollie OS gets it later if this cannot now).
+    [[ -n ${FIREFOX[$code]} ]] && (setsid pacman -S --needed --noconfirm "firefox-i18n-${FIREFOX[$code]}" >/dev/null 2>&1 &)
     exit 0
 fi
 code=${1:-}

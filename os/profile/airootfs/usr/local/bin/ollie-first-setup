@@ -10,28 +10,58 @@ set -uo pipefail
 readonly BOOTMNT=/run/ollie-bootdir # the drive's boot partition (ollie-live-setup)
 readonly TITLE="Welcome to Ollie OS"
 
-# Only once, only in the automatic "ollie" session.
-[[ "$(id -un)" == ollie ]] || exit 0
-[[ -f /etc/sddm.conf.d/20-autologin.conf ]] || exit 0
-for done in /var/lib/ollie/setup-done "$BOOTMNT/ollie-account.conf" "$BOOTMNT/ollie-setup-skipped"; do
-    [[ -e "$done" ]] && exit 0
-done
-
-# From the USB (the live system), first: the language, then how to install
-# Ollie OS on this computer (ollie-install-gui --first-start: a size of a drive,
-# keeping what is on it, or the whole drive). After installing, the computer
-# restarts into the installed Ollie OS. Cancel: not now, on to the questions
-# below. Asked once each time it starts.
-asked="${XDG_RUNTIME_DIR:-/tmp}/ollie-first-start-asked"
-if [[ -d /run/archiso && ! -e $asked ]]; then
-    : >"$asked"
+# The language question (Ollie OS's own apps stay in English). Its first
+# choice is the language Ollie OS has now; Cancel keeps it.
+ask_language() {
+    local cur code c on
+    cur="$(cat /etc/ollie/language 2>/dev/null)"
+    [[ -n $cur ]] || cur=en
+    local -a list=(en "English" es "Español" fr "Français" de "Deutsch" pt "Português" it "Italiano"
+        nl "Nederlands" pl "Polski" sv "Svenska" ja "日本語" zh "中文") args=()
+    for ((c = 0; c < ${#list[@]}; c += 2)); do
+        [[ ${list[c]} == "$cur" ]] && on=on || on=off
+        args+=("${list[c]}" "${list[c + 1]}" "$on")
+    done
     code="$(kdialog --title "Ollie OS" --geometry 460x440 --radiolist "Which language?
-(You can change it later in Ollie OS Settings.)" \
-        en "English" on es "Español" off fr "Français" off de "Deutsch" off pt "Português" off \
-        it "Italiano" off nl "Nederlands" off pl "Polski" off sv "Svenska" off ja "日本語" off zh "中文" off)"
-    [[ -n $code ]] && (setsid /usr/local/bin/ollie-language "$code" >/dev/null 2>&1 &)
-    /usr/local/bin/ollie-install-gui --first-start
+(You can change it later in Ollie OS Settings.)" "${args[@]}")"
+    [[ -n $code ]] || code=$cur
+    /usr/local/bin/ollie-language "$code" >/dev/null 2>&1
+    LANG_CHANGED=$([[ $code != "$cur" ]] && echo 1 || echo 0)
+}
+
+# Has the first start been done (the account made or skipped)?
+setup_done=0
+for done in /var/lib/ollie/setup-done "$BOOTMNT/ollie-account.conf" "$BOOTMNT/ollie-setup-skipped"; do
+    [[ -e "$done" ]] && setup_done=1
+done
+# Only in the automatic "ollie" session, until it is done.
+setup_session=0
+[[ "$(id -un)" == ollie && -f /etc/sddm.conf.d/20-autologin.conf && $setup_done == 0 ]] && setup_session=1
+
+# The first start asks the language first (from the USB, once each time it
+# starts until the account is made or skipped). Ollie OS is already on the
+# whole drive the installer wrote. After Recovery Mode (it leaves
+# /var/lib/ollie/ask-language): the language again, once (whoever logs in
+# first answers it).
+asked="${XDG_RUNTIME_DIR:-/tmp}/ollie-first-start-asked"
+readonly AFTER_RECOVERY=/var/lib/ollie/ask-language
+LANG_CHANGED=0
+if [[ -d /run/archiso ]]; then
+    if ((setup_session)) && [[ ! -e $asked ]]; then
+        : >"$asked"
+        ask_language
+    fi
+elif [[ -e $AFTER_RECOVERY && ! $HOME/.config/ollie/language-asked -nt $AFTER_RECOVERY ]]; then
+    ask_language
+    sudo -n rm -f "$AFTER_RECOVERY" 2>/dev/null
+    mkdir -p "$HOME/.config/ollie" && touch "$HOME/.config/ollie/language-asked"
+    # (Making the account logs in again, which shows it; otherwise it shows
+    # from the next login.)
+    if ((LANG_CHANGED && !setup_session)); then
+        kdialog --title "Ollie OS" --passivepopup "Ollie OS changes language the next time you log in." 10
+    fi
 fi
+((setup_session)) || exit 0
 
 skip() {
     sudo -n /usr/local/bin/ollie-set-account --skip

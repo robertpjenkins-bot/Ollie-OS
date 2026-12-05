@@ -122,6 +122,12 @@ press_escape() {
     vbox) timeout 60 sudo VBoxManage controlvm "$vm" keyboardputscancode 01 81 ;;
     esac
 }
+press_meta() { # the Windows key: opens the start menu
+    case "$mode" in
+    qemu | boxes) printf 'sendkey meta_l\n' | socat - UNIX-CONNECT:"$mon" >/dev/null 2>&1 ;;
+    vbox) timeout 60 sudo VBoxManage controlvm "$vm" keyboardputscancode e0 5b e0 db ;;
+    esac
+}
 type_text() { # type_text TEXT (small letters and digits)
     local i c
     case "$mode" in
@@ -163,8 +169,9 @@ wait_for() { # wait_for NAME SECONDS REGEX
 start_vm
 echo "started the virtual machine ($mode)"
 
-# From the USB, the first start asks the language (Enter: English) and how to
-# install Ollie OS (Escape: not now) before the username and password.
+# From the USB, the first start asks only the language (Enter: English), then
+# the username and password; never how to install Ollie OS (the installer
+# already put it on the whole drive).
 asked_language=false asked_install=false at_welcome=false
 for ((t = 0; t <= 420; t += 10)); do
     screen="$(read_screen welcome)"
@@ -175,7 +182,7 @@ for ((t = 0; t <= 420; t += 10)); do
     elif grep -qiE 'How should Ollie OS go|Take the whole drive' <<<"$screen" && ! $asked_install; then
         asked_install=true
         sleep 2
-        press_escape
+        press_escape # (it should not ask)
     elif grep -qiE 'Create your username|Welcome to Ollie OS!' <<<"$screen"; then
         at_welcome=true
         break
@@ -183,11 +190,11 @@ for ((t = 0; t <= 420; t += 10)); do
     sleep 10
 done
 if $asked_language; then pass "first start asks the language first"; else fail "first start asks the language first"; fi
-if $asked_install; then pass "then how to install Ollie OS (32, 64, 128 GB, 1 TB, the whole drive, custom)"; else fail "then how to install Ollie OS (32, 64, 128 GB, 1 TB, the whole drive, custom)"; fi
+if $asked_install; then fail "only the language (no install question)"; else pass "only the language (no install question)"; fi
 if $at_welcome; then
-    pass "then (not now) the Welcome window asking to create a username and password"
+    pass "then the Welcome window asking to create a username and password"
 else
-    fail "then (not now) the Welcome window asking to create a username and password"
+    fail "then the Welcome window asking to create a username and password"
 fi
 
 sleep 3
@@ -253,6 +260,23 @@ if read_screen after | grep -qiE 'Welcome to Ollie|Create your username'; then
 else
     pass "the Welcome window does not ask again"
 fi
+# The start menu (Ollie OS's own copy of KDE's): Recovery Mode in its bottom
+# row, next to Shut Down.
+in_menu=false
+for _ in 1 2 3; do
+    press_meta
+    if wait_for start-menu 30 'Shut ?Down|Restart|Sleep'; then
+        in_menu=true
+        break
+    fi
+done
+if $in_menu && read_screen start-menu-recovery | grep -qiE 'Recovery ?Mode'; then
+    pass "the start menu has Recovery Mode next to Shut Down"
+else
+    fail "the start menu has Recovery Mode next to Shut Down"
+fi
+press_escape
+sleep 3
 # A picture of the desktop for Ollie OS's web page (not a check): the
 # first-start questions and the Tour answered with Escape ("not now"),
 # then the desktop as it is, with Welcome on it.

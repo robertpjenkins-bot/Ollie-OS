@@ -10,6 +10,9 @@ done
 modprobe uinput 2>/dev/null
 # The Recovery Mode button on the login screen (again at every start).
 [[ -x /usr/local/lib/ollie/login-recovery-button ]] && /usr/local/lib/ollie/login-recovery-button >/dev/null 2>&1
+# The start menu with Recovery Mode next to Shut Down (again at every start;
+# each person's panel switches to it at their next login).
+[[ -x /usr/local/lib/ollie/start-menu ]] && /usr/local/lib/ollie/start-menu >/dev/null 2>&1
 systemctl start ollie-screen-time.service ollie-typing-scanner.service 2>/dev/null
 udevadm control --reload 2>/dev/null
 udevadm trigger --subsystem-match=hidraw --subsystem-match=input 2>/dev/null

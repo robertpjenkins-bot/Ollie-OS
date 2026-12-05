@@ -12,12 +12,17 @@ for a in games finder typing pet coop sticker comic paint mouse school animator 
     f=/usr/local/bin/ollie-$a
     [[ -x $f ]] && bash -n "$f" 2>/dev/null || bad+=" ollie-$a"
 done
-for f in /usr/local/lib/ollie/{recovery-helper,recovery-cleanup}; do [[ -x $f ]] && bash -n "$f" 2>/dev/null || bad+=" ${f##*/}"; done
+for f in /usr/local/lib/ollie/{recovery-helper,recovery-cleanup,start-menu}; do [[ -x $f ]] && bash -n "$f" 2>/dev/null || bad+=" ${f##*/}"; done
 if [[ -z $bad ]]; then ok "All the new apps are there and can run (Games, Pet, Co-op, Sticker, Comic, Animator, Sound Board, Coding Quest, Space, Spelling, World, Recovery Mode)"; else echo "PROBLEM These programs have mistakes:$bad"; fi
 for f in PetBody pet-desktop Confetti recovery world; do
     [[ -s /usr/local/share/ollie/$f.qml ]] || echo "PROBLEM The $f window is missing"
 done
 [[ -s /usr/share/plasma/plasmoids/org.ollieos.funfact/contents/ui/facts.js ]] && ok "Fun Fact of the Day (right-click the desktop, Add Widgets, to put it on)"
+if [[ -f /usr/share/plasma/plasmoids/org.ollieos.kickoff/metadata.json ]]; then
+    ok "Recovery Mode is in the start menu, next to Shut Down (after logging in again)"
+elif [[ -d /usr/local/share/ollie/start-menu ]]; then
+    ok "Recovery Mode is on the login screen (this KDE is newer than Ollie OS's start menu; the next Ollie OS update brings it to the start menu)"
+fi
 [[ -L /etc/systemd/user/default.target.wants/ollie-padd.service ]] && ok "The controller's Game Hub button and controller-as-a-mouse (after logging in again)"
 [[ -L /etc/systemd/user/default.target.wants/ollie-playtime.service ]] && ok "Play Time counts your games (after logging in again)"
 [[ -s /usr/local/share/ollie/world.json ]] && ok "World Explorer's map" || echo "PROBLEM World Explorer's map is missing"

@@ -313,6 +313,10 @@ game_pack_files() { # game_pack_files: its files, into files=()
         files+=("$f")
     done
     for f in "$air"/usr/share/plymouth/themes/ollie/*; do files+=("${f#"$air/"}"); done
+    # The start menu with Recovery Mode next to Shut Down (Ollie OS's copy of KDE's).
+    files+=(usr/local/lib/ollie/start-menu etc/systemd/system/ollie-start-menu.service etc/systemd/system/multi-user.target.wants/ollie-start-menu.service
+        etc/xdg/plasma-workspace/env/ollie-start-menu.sh etc/environment.d/20-ollie-firefox.conf)
+    while IFS= read -r f; do files+=("${f#"$air/"}"); done < <(find "$air/usr/local/share/ollie/start-menu" -type f | sort)
 }
 build_game_pack_updater() {
     local files=()
@@ -421,7 +425,8 @@ build_latest_updater() {
         etc/NetworkManager/conf.d/20-ollie-wifi.conf etc/modprobe.d/ollie-wifi.conf
         usr/local/lib/ollie/snapshot usr/local/bin/ollie-undo-update usr/share/applications/ollie-undo-update.desktop
         etc/xdg/autostart/ollie-undo-update.desktop usr/local/share/ollie/pacman-hooks/00-ollie-save.hook
-        etc/systemd/system/ollie-saved-cleanup.service etc/systemd/system/multi-user.target.wants/ollie-saved-cleanup.service)
+        etc/systemd/system/ollie-saved-cleanup.service etc/systemd/system/multi-user.target.wants/ollie-saved-cleanup.service
+        usr/local/bin/ollie-first-setup usr/share/plasma/look-and-feel/org.ollieos.desktop/contents/layouts/org.kde.plasma.desktop-layout.js)
     for f in "$air"/usr/share/icons/hicolor/*/apps/ollie-*.png "$air"/usr/share/icons/hicolor/scalable/apps/ollie-*.svg; do files+=("${f#"$air/"}"); done
     mapfile -t files < <(printf '%s\n' "${files[@]}" | awk '!seen[$0]++')
     apps_updater_extra() {

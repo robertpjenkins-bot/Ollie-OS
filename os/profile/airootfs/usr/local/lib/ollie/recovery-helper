@@ -171,7 +171,8 @@ copy() { # copy PATH...: from the running system into the new one, if there
 copy /etc/fstab /etc/mkinitcpio.d/linux.preset /etc/systemd/system/emergency.service.d /etc/systemd/system/rescue.service.d
 for f in /etc/mkinitcpio.conf.d/*; do [[ $f == */archiso.conf ]] || copy "$f"; done
 # The computer's name, time zone, language and keyboard.
-copy /etc/hostname /etc/localtime /etc/locale.conf /etc/locale.gen /etc/vconsole.conf /etc/adjtime /etc/X11/xorg.conf.d/00-keyboard.conf
+copy /etc/hostname /etc/localtime /etc/locale.conf /etc/locale.gen /etc/vconsole.conf /etc/adjtime /etc/X11/xorg.conf.d/00-keyboard.conf \
+    /etc/ollie/language /etc/xdg/plasma-localerc
 
 # merge_accounts: the new system's own accounts, plus every person's account
 # (user IDs 1000 and up) from this one, with their passwords and groups.
@@ -237,8 +238,15 @@ if [[ $mode == keep ]]; then
         for f in "$w"/ollie-*; do copy "$f"; done
     done
     # (Files, Steam games, website logins and passwords saved in Firefox are
-    # all in the home folders, which stay just as they are.)
+    # all in the home folders, which stay just as they are.) The new Ollie
+    # OS's Firefox may be older than the one that last used them (Update
+    # Ollie OS updates it): Firefox would then refuse them and start empty,
+    # with no saved passwords or logins, unless it is told nothing about
+    # which version used them last.
+    find /home/*/.mozilla/firefox /home/*/.config/mozilla/firefox -mindepth 2 -maxdepth 2 -name compatibility.ini -delete 2>/dev/null
 fi
+# At its first start the new Ollie OS asks the language (ollie-first-setup).
+mkdir -p "$new/var/lib/ollie" && : >"$new/var/lib/ollie/ask-language"
 
 # The old Ollie OS is cleaned away once the new one has run for 10 minutes.
 mkdir -p "$new/etc/systemd/system/timers.target.wants"

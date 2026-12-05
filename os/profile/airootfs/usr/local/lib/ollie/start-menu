@@ -1,0 +1,35 @@
+#!/bin/bash
+# Ollie OS's start menu (ollie-start-menu.service, at each start, as root):
+# a copy of KDE's Application Launcher (Kickoff) with Recovery Mode in its
+# bottom row, next to Sleep, Restart and Shut Down.
+#
+# It is a copy of the KDE it was copied from (start-menu/plasma-version), so
+# it is put in place only while that KDE is here. After a KDE update to a
+# newer one it is taken away, and each person's panel goes back to KDE's own
+# start menu at their next login (/etc/xdg/plasma-workspace/env/
+# ollie-start-menu.sh), until an Ollie OS update brings a copy of the new one.
+set -uo pipefail
+readonly SRC=/usr/local/share/ollie/start-menu
+readonly DST=/usr/share/plasma/plasmoids/org.ollieos.kickoff
+want="$(cat "$SRC/plasma-version" 2>/dev/null)"
+have="$(pacman -Q plasma-desktop 2>/dev/null | awk '{split($2, v, "."); print v[1] "." v[2]}')"
+
+if [[ -n $want && $have == "$want" ]]; then
+    rm -rf "${DST:?}.new"
+    mkdir -p "${DST%/*}"
+    if ! { cp -a "$SRC/package" "$DST.new" && rm -rf "${DST:?}" && mv "$DST.new" "$DST"; }; then
+        rm -rf "${DST:?}.new" "${DST:?}"
+        echo "Ollie OS's start menu could not be put in place: KDE's own stays"
+        exit 0
+    fi
+    # Its words in the language chosen: KDE's own translations of it.
+    for mo in /usr/share/locale/*/LC_MESSAGES/plasma_applet_org.kde.plasma.kickoff.mo; do
+        [[ -f $mo ]] && ln -sfn plasma_applet_org.kde.plasma.kickoff.mo "${mo%/*}/plasma_applet_org.ollieos.kickoff.mo"
+    done
+    echo "Ollie OS's start menu (with Recovery Mode) is on (KDE $have)"
+else
+    rm -rf "${DST:?}"
+    rm -f /usr/share/locale/*/LC_MESSAGES/plasma_applet_org.ollieos.kickoff.mo
+    echo "KDE's own start menu (KDE ${have:-?}; Ollie OS's copy is of $want)"
+fi
+exit 0

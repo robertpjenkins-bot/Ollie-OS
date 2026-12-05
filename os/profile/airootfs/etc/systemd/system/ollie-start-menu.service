@@ -1,0 +1,10 @@
+[Unit]
+Description=Ollie OS's start menu (Recovery Mode next to Shut Down)
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ollie/start-menu
+
+[Install]
+WantedBy=multi-user.target
