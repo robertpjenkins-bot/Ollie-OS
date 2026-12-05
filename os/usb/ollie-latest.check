@@ -8,13 +8,16 @@ here="$(dirname "$(readlink -f "$0")")"
 ok() { echo "OK $*"; }
 
 bad=""
-for a in games finder typing pet coop sticker comic paint mouse school animator soundboard codequest space spelling world recovery overlay mathquest appcenter trophies trophy gamehub quickmenu playtime music photobooth seasons tour screensaver easyread language; do
+for a in data-saver games finder typing pet coop sticker comic paint mouse school animator soundboard codequest space spelling world recovery overlay mathquest appcenter trophies trophy gamehub quickmenu playtime music photobooth seasons tour screensaver easyread language; do
     f=/usr/local/bin/ollie-$a
+    # (Data Saver, the smaller Ollie OS, has no extra games and apps.)
+    [[ "$(cat /etc/ollie/edition 2>/dev/null)" == data-saver && ! -e $f ]] && continue
     [[ -x $f ]] && bash -n "$f" 2>/dev/null || bad+=" ollie-$a"
 done
 for f in /usr/local/lib/ollie/{recovery-helper,recovery-cleanup,start-menu}; do [[ -x $f ]] && bash -n "$f" 2>/dev/null || bad+=" ${f##*/}"; done
 if [[ -z $bad ]]; then ok "All the new apps are there and can run (Games, Pet, Co-op, Sticker, Comic, Animator, Sound Board, Coding Quest, Space, Spelling, World, Recovery Mode)"; else echo "PROBLEM These programs have mistakes:$bad"; fi
 for f in PetBody pet-desktop Confetti recovery world; do
+    [[ "$(cat /etc/ollie/edition 2>/dev/null)" == data-saver && $f != Confetti && $f != recovery ]] && continue
     [[ -s /usr/local/share/ollie/$f.qml ]] || echo "PROBLEM The $f window is missing"
 done
 [[ -s /usr/share/plasma/plasmoids/org.ollieos.funfact/contents/ui/facts.js ]] && ok "Fun Fact of the Day (right-click the desktop, Add Widgets, to put it on)"

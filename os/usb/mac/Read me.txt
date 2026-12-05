@@ -39,8 +39,9 @@ STARTING FROM THE DRIVE
   Steam Machine:  hold Volume Down.
   Dell and most PCs: tap F12.
   Intel Mac:      hold Option and pick "EFI Boot".
-  The first start asks the language. The USB drive IS Ollie OS: it uses the
-  whole drive and keeps everything (nothing more to install).
+  The first start asks the language, then Full Ollie OS or Data Saver (a
+  smaller one without Steam, Windows games and the extra games and apps).
+  The USB drive IS Ollie OS: it uses the whole drive (nothing more to install).
   PCs with Secure Boot on: the first time, a blue screen says "Verification
   failed". Press Enter, then any key quickly, then pick Enroll key from disk,
   OLLIE_OS, OLLIE-OS-KEY.cer, Continue, Yes, Reboot. Only once on each computer.

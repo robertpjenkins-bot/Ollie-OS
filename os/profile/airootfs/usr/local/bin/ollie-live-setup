@@ -77,3 +77,9 @@ if ! $persistent; then
     install -d -o "$user" -g "$user" "/home/$user/Desktop"
     install -m 0755 -o "$user" -g "$user" /usr/share/applications/ollie-install.desktop "/home/$user/Desktop/"
 fi
+
+# Data Saver, if it was picked on this drive (ollie-data-saver): again at each
+# start of a drive that does not keep changes, in the background.
+if [[ -f /run/ollie-bootdir/ollie-data-saver && -x /usr/local/bin/ollie-data-saver ]]; then
+    systemd-run --quiet --no-block --unit=ollie-data-saver-again /usr/local/bin/ollie-data-saver --again || true
+fi

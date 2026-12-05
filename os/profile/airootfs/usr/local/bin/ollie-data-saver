@@ -1,0 +1,68 @@
+#!/bin/bash
+# Data Saver: the smaller Ollie OS, picked at the first start instead of the
+# full one (ollie-first-setup). It takes away the extra games and apps, so
+# Ollie OS uses less space and downloads less (fewer updates):
+#   - Steam and Windows games (Wine), with what only they use: the 32-bit
+#     graphics and sound parts, the FPS counter, Game Mode's 32-bit part
+#   - Ollie OS's extra games and apps (Games, Game Hub, Quick Menu, Play
+#     Time, Trophies, Typing Game, Ollie Pet, Couch Co-op, Comic Maker,
+#     Coding Quest, Math Quest, Music Maker, Photo Booth, and the App
+#     Center's Animator, Sound Board, Space Explorer, Spelling Bee, Sticker
+#     Maker and World Explorer)
+# Firefox, Files, Ollie Paint, School, Settings, the App Center (Flathub's
+# games and apps can still be added), Recovery Mode and the Fixer stay.
+#
+#   ollie-data-saver          (root) make this Ollie OS the smaller one, and
+#                             remember it (/etc/ollie/edition; on a USB drive
+#                             that does not keep changes, on its boot partition too)
+#   ollie-data-saver --again  (root) the same, only if it was picked: after an
+#                             Ollie OS update or Recovery Mode put things back,
+#                             and at each start of such a USB drive
+set -uo pipefail
+readonly EDITION=/etc/ollie/edition
+readonly ON_DRIVE=ollie-data-saver # on the USB drive's boot partition
+BOOTMNT="$(readlink -f /run/ollie-bootdir 2>/dev/null || true)"
+readonly BOOTMNT
+
+[[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
+if [[ ${1:-} == --again ]]; then
+    [[ "$(cat "$EDITION" 2>/dev/null)" == data-saver || (-n $BOOTMNT && -f $BOOTMNT/$ON_DRIVE) ]] || exit 0
+fi
+
+readonly PACKAGES=(steam gamescope wine wine-mono winetricks umu-launcher mangohud lib32-mangohud lib32-gamemode
+    lib32-mesa lib32-vulkan-radeon lib32-vulkan-intel lib32-vulkan-icd-loader lib32-pipewire)
+readonly APPS=(games gamehub quickmenu playtime trophies typing pet coop comic codequest mathquest music photobooth
+    animator soundboard space spelling sticker world steam get-proton-ge overlay)
+
+# Remembered first, so that a start cut off half way finishes it next time.
+mkdir -p /etc/ollie && echo data-saver >"$EDITION"
+if [[ -d /run/archiso && -n $BOOTMNT ]] && mountpoint -q "$BOOTMNT" && [[ "$(findmnt -no FSTYPE "$BOOTMNT")" == vfat && ! -f $BOOTMNT/$ON_DRIVE ]]; then
+    if mount -o remount,rw "$BOOTMNT" 2>/dev/null; then
+        echo "Data Saver: the smaller Ollie OS (ollie-data-saver)" >"$BOOTMNT/$ON_DRIVE"
+        sync
+        mount -o remount,ro "$BOOTMNT" 2>/dev/null
+    fi
+fi
+
+# Steam, Wine and what only they use.
+have=()
+for p in "${PACKAGES[@]}"; do pacman -Q "$p" >/dev/null 2>&1 && have+=("$p"); done
+if ((${#have[@]})); then
+    if ! pacman -Rns --noconfirm "${have[@]}" >/dev/null 2>&1; then
+        # (One of them is still needed by something else: the others go.)
+        for p in "${have[@]}"; do pacman -Rns --noconfirm "$p" >/dev/null 2>&1; done
+    fi
+fi
+
+# Ollie OS's extra games and apps: their programs, windows, menu entries and icons.
+for a in "${APPS[@]}"; do
+    rm -f "/usr/local/bin/ollie-$a" "/usr/local/share/ollie/$a.qml" \
+        "/usr/share/applications/ollie-$a.desktop" "/usr/local/share/ollie/store/ollie-$a.desktop" \
+        /usr/share/icons/hicolor/*/apps/"ollie-$a".{png,svg} /home/*/.local/share/applications/"ollie-$a.desktop"
+done
+rm -f /usr/local/share/ollie/{PetBody,pet-desktop}.qml /usr/local/lib/ollie/games.py \
+    /usr/local/share/applications/steam.desktop /usr/share/applications/steam-game-mode.desktop \
+    /etc/systemd/user/default.target.wants/ollie-playtime.service
+command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null
+echo "Data Saver: done"
+exit 0

@@ -40,6 +40,8 @@ ApplicationWindow {
         { icon: "ollie-os-update", label: "Update Ollie OS", hint: "Get everything new", act: "update" },
         { icon: "ollie-update-checker", label: "New from biobro", hint: "Updates to install", act: "updates" }
     ].concat(arg("store") === "on" ? [{ icon: "/usr/share/icons/hicolor/scalable/apps/plasmadiscover.svg", label: "App store", hint: "More apps (Discover)", act: "store" }] : [])
+        // Data Saver (the smaller Ollie OS) has no Game Hub, Games or Steam.
+        .filter(b => arg("datasaver") !== "on" || ["gamehub", "library", "games"].indexOf(b.act) < 0)
 
     // The secret code.
     readonly property var code: [Qt.Key_Up, Qt.Key_Up, Qt.Key_Down, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right, Qt.Key_Left, Qt.Key_Right, Qt.Key_B, Qt.Key_A]

@@ -193,6 +193,7 @@ file_permissions=(
   ["/usr/local/lib/ollie/recovery-cleanup"]="0:0:755"
   ["/usr/local/lib/ollie/login-recovery-button"]="0:0:755"
   ["/usr/local/lib/ollie/start-menu"]="0:0:755"
+  ["/usr/local/bin/ollie-data-saver"]="0:0:755"
   ["/usr/local/bin/ollie-recovery-session"]="0:0:755"
   ["/usr/local/bin/ollie-appcenter"]="0:0:755"
   ["/usr/local/bin/ollie-mathquest"]="0:0:755"

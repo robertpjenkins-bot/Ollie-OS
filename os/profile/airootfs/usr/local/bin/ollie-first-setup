@@ -29,6 +29,23 @@ ask_language() {
     LANG_CHANGED=$([[ $code != "$cur" ]] && echo 1 || echo 0)
 }
 
+# Full Ollie OS, or Data Saver: the smaller one, without the extra games and
+# apps (ollie-data-saver). The installers put the full one on; Cancel keeps it.
+ask_edition() {
+    local how
+    how="$(kdialog --title "Ollie OS" --geometry 620x300 --radiolist "Full Ollie OS, or Data Saver?" \
+        full "Full Ollie OS: all the games and apps" on \
+        saver "Data Saver: smaller, uses less space and downloads less (no Steam, no Windows games, no extra games and apps)" off)"
+    [[ $how == saver ]] || return 0
+    kdialog --title "Ollie OS" --yes-label "Yes, Data Saver" --no-label "No, keep everything" --yesno \
+        "Data Saver takes away Steam, Windows games and Ollie OS's extra games and apps.
+
+Firefox, Files, Ollie Paint, School, Settings and the App Center stay. Only Recovery Mode or installing Ollie OS again brings the rest back." || return 0
+    # As a system job, so it finishes even while the desktop logs in again.
+    sudo -n systemd-run --quiet --no-block --unit="ollie-data-saver-$$" /usr/local/bin/ollie-data-saver 2>/dev/null
+    kdialog --title "Ollie OS" --passivepopup "Data Saver: making Ollie OS smaller. This takes a minute or two." 10
+}
+
 # Has the first start been done (the account made or skipped)?
 setup_done=0
 for done in /var/lib/ollie/setup-done "$BOOTMNT/ollie-account.conf" "$BOOTMNT/ollie-setup-skipped"; do
@@ -38,8 +55,8 @@ done
 setup_session=0
 [[ "$(id -un)" == ollie && -f /etc/sddm.conf.d/20-autologin.conf && $setup_done == 0 ]] && setup_session=1
 
-# The first start asks the language first (from the USB, once each time it
-# starts until the account is made or skipped). Ollie OS is already on the
+# The first start asks the language first, then Full Ollie OS or Data Saver
+# (from the USB, once each time it starts until the account is made or skipped). Ollie OS is already on the
 # whole drive the installer wrote. After Recovery Mode (it leaves
 # /var/lib/ollie/ask-language): the language again, once (whoever logs in
 # first answers it).
@@ -50,9 +67,17 @@ if [[ -d /run/archiso ]]; then
     if ((setup_session)) && [[ ! -e $asked ]]; then
         : >"$asked"
         ask_language
+        ask_edition
     fi
 elif [[ -e $AFTER_RECOVERY && ! $HOME/.config/ollie/language-asked -nt $AFTER_RECOVERY ]]; then
     ask_language
+    # Started fresh: Full or Data Saver again. Kept everything: Data Saver
+    # again if it was picked before (the new Ollie OS came with it all).
+    if ((setup_session)); then
+        ask_edition
+    else
+        sudo -n systemd-run --quiet --no-block --unit="ollie-data-saver-$$" /usr/local/bin/ollie-data-saver --again 2>/dev/null
+    fi
     sudo -n rm -f "$AFTER_RECOVERY" 2>/dev/null
     mkdir -p "$HOME/.config/ollie" && touch "$HOME/.config/ollie/language-asked"
     # (Making the account logs in again, which shows it; otherwise it shows

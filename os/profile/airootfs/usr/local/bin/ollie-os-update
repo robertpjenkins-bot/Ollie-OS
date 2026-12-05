@@ -49,7 +49,10 @@ sudo -n systemctl start ollie-keyring.service 2>/dev/null
 sudo -n pacman -Sy --needed --noconfirm archlinux-keyring ||
     finish "${red}${bold}Could not reach the Arch Linux servers.$reset Is the internet connected? Open $TITLE again to retry."
 extras=()
+# (Data Saver took the gaming parts away: they are not put back.)
+datasaver=$([[ "$(cat /etc/ollie/edition 2>/dev/null)" == data-saver ]] && echo 1 || echo 0)
 for p in "${EXTRAS[@]}" "${LANG_EXTRAS[@]}"; do
+    ((datasaver)) && [[ $p == mangohud || $p == lib32-* ]] && continue
     pacman -Q "$p" >/dev/null 2>&1 || ! pacman -Si "$p" >/dev/null 2>&1 || extras+=("$p")
 done
 sudo -n pacman -Su --needed --noconfirm "${extras[@]}" ||

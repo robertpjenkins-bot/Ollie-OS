@@ -169,14 +169,18 @@ wait_for() { # wait_for NAME SECONDS REGEX
 start_vm
 echo "started the virtual machine ($mode)"
 
-# From the USB, the first start asks only the language (Enter: English), then
-# the username and password; never how to install Ollie OS (the installer
-# already put it on the whole drive).
-asked_language=false asked_install=false at_welcome=false
+# From the USB, the first start asks the language (Enter: English), then Full
+# Ollie OS or Data Saver (Enter: Full), then the username and password; never
+# how to install Ollie OS (the installer already put it on the whole drive).
+asked_language=false asked_edition=false asked_install=false at_welcome=false
 for ((t = 0; t <= 420; t += 10)); do
     screen="$(read_screen welcome)"
     if grep -qiE 'Which language' <<<"$screen" && ! $asked_language; then
         asked_language=true
+        sleep 2
+        press_enter
+    elif grep -qiE 'Data Saver' <<<"$screen" && ! $asked_edition; then
+        asked_edition=true
         sleep 2
         press_enter
     elif grep -qiE 'How should Ollie OS go|Take the whole drive' <<<"$screen" && ! $asked_install; then
@@ -190,7 +194,8 @@ for ((t = 0; t <= 420; t += 10)); do
     sleep 10
 done
 if $asked_language; then pass "first start asks the language first"; else fail "first start asks the language first"; fi
-if $asked_install; then fail "only the language (no install question)"; else pass "only the language (no install question)"; fi
+if $asked_edition; then pass "then Full Ollie OS or Data Saver (Full picked)"; else fail "then Full Ollie OS or Data Saver (Full picked)"; fi
+if $asked_install; then fail "no install question"; else pass "no install question"; fi
 if $at_welcome; then
     pass "then the Welcome window asking to create a username and password"
 else
