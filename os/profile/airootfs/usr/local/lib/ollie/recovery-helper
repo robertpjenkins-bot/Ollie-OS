@@ -155,6 +155,11 @@ p 72 "Keeping a good copy for The Fixer"
 install -D -m 0644 "$sfs" "$new/var/lib/ollie/fixer/airootfs.sfs" || fail "Could not copy the Fixer's copy (is the drive full?)."
 
 p 76 "Setting up the new Ollie OS"
+# Keeping files needs a new Ollie OS that hands them to the first account
+# (ollie-set-account's bring_kept): with an older one they would be stuck.
+if [[ $mode == keep ]] && ! grep -q bring_kept "$new/usr/local/bin/ollie-set-account" 2>/dev/null; then
+    fail "This Ollie OS file is older than this Recovery Mode, so it cannot keep your files. Download the newest Ollie OS file and try again."
+fi
 # What makes the ISO a live USB goes, as the installer does.
 rm -f "$new/etc/mkinitcpio.conf.d/archiso.conf" \
     "$new/etc/systemd/system/multi-user.target.wants/ollie-live-setup.service" \
