@@ -1,0 +1,119 @@
+#!/bin/bash
+# My Recovery: Ollie OS's new Recovery Mode in one file, for an Ollie OS that
+# does not have it yet. Gets the newest Ollie OS (the one in Downloads if it
+# is the newest, else downloaded), keeps only each person's files, apps and
+# Firefox logins (recovery-helper keep, bundled next to this), then restarts
+# into the first start screen: language, Full or Data Saver, username and
+# password. The kept things go to the first account made.
+#   my-recovery HELPER   (in a Konsole window; HELPER: the new recovery-helper)
+set -uo pipefail
+helper=${1:?}
+readonly REPO=robertpjenkins-bot/Ollie-OS
+readonly API="https://api.github.com/repos/$REPO/releases/tags/ollie-os-newest"
+readonly LIST_API="https://api.github.com/repos/$REPO/releases?per_page=30"
+bold=$'\e[1m' teal=$'\e[36m' red=$'\e[31m' green=$'\e[32m' reset=$'\e[0m'
+say() { printf '\n%s==>%s %s%s%s\n' "$teal$bold" "$reset" "$bold" "$*" "$reset"; }
+die() {
+    printf '\n%s%sStopped:%s %s\n\nNothing was changed. Press Enter to close.' "$red" "$bold" "$reset" "$*"
+    read -r _
+    exit 1
+}
+dl="$(xdg-user-dir DOWNLOAD 2>/dev/null)"
+[[ -n $dl && $dl != "$HOME" ]] || dl="$HOME/Downloads"
+mkdir -p "$dl"
+
+printf '\n%s  My Recovery%s  (the newest Ollie OS, keeping your files, apps and Firefox logins)\n' "$bold" "$reset"
+[[ -d /run/archiso ]] && die "this is Ollie OS running from its USB drive. My Recovery works on Ollie OS installed on a drive."
+sudo -n true 2>/dev/null || die "this account cannot do admin tasks without a password."
+cat <<EOF
+
+  It puts the newest Ollie OS on this computer. Kept: everyone's files (Desktop,
+  Documents, Downloads, Pictures...), apps and games (Flathub, Steam, Windows
+  programs, App Center) and Firefox's saved passwords and logins.
+  Starting over: settings, Wi-Fi, usernames and passwords, the language.
+  Then it restarts into the first start screen; your things go to the first
+  account you make there.
+
+EOF
+read -r -p "  Type YES and press Enter to go on (anything else stops): " answer
+[[ ${answer^^} == YES ]] || die "you did not type YES."
+
+iso_ok() { [[ -f $1 && $(stat -c %s "$1") -ge 1000000000 && "$(tail -c +32770 "$1" 2>/dev/null | head -c 5)" == CD001 ]]; }
+
+say "Finding the newest Ollie OS"
+latest=""
+for url in "$API" "$LIST_API"; do
+    json="$(curl -fsSL --max-time 30 "$url" 2>/dev/null)" || continue
+    latest="$(printf '%s' "$json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+for r in (d if isinstance(d, list) else [d]):
+    a = r.get("assets", [])
+    iso = [x for x in a if x["name"].startswith("ollie-os-") and x["name"].endswith(".iso")]
+    if iso:
+        s = [x["browser_download_url"] for x in a if x["name"] == iso[0]["name"] + ".sha256"]
+        print("\t".join([iso[0]["name"], str(iso[0]["size"]), iso[0]["browser_download_url"], s[0] if s else ""]))
+        break
+' 2>/dev/null)"
+    [[ -n $latest ]] && break
+done
+[[ -n $latest ]] || die "GitHub could not be reached. Is the internet connected?"
+IFS=$'\t' read -r name size url sumurl <<<"$latest"
+iso="$dl/$name"
+echo "  The newest is $name ($((size / 1000000)) MB)."
+want=""
+[[ -n $sumurl ]] && want="$(curl -fsSL --max-time 30 "$sumurl" 2>/dev/null | awk '{print $1}')"
+whole() { [[ -z $want || "$(sha256sum "$1" | awk '{print $1}')" == "$want" ]]; }
+# (Each day's Ollie OS files have the same name: the checksum tells them apart.)
+if iso_ok "$iso" && [[ $(stat -c %s "$iso") == "$size" ]] && echo "  Checking the one in Downloads (about a minute)..." && whole "$iso"; then
+    echo "  It is already in Downloads."
+else
+    say "Downloading it into Downloads (a few minutes to half an hour)"
+    rm -f "$iso"
+    curl -fL --retry 5 --retry-delay 5 -C - --progress-bar -o "$iso.part" "$url" ||
+        die "the download stopped. Is the internet connected? Open My Recovery again to go on where it stopped."
+    echo "  Checking that it is whole (about a minute)..."
+    if ! whole "$iso.part"; then
+        rm -f "$iso.part"
+        die "the download was damaged (it is deleted). Open My Recovery again to download it again."
+    fi
+    mv -f "$iso.part" "$iso"
+fi
+echo "  ${green}It is whole.$reset"
+
+say "Putting the new Ollie OS on, keeping your files, apps and Firefox logins (5 to 15 minutes)"
+echo "  Don't turn the computer off."
+progress="$(mktemp)"
+sudo -n bash "$helper" keep "$iso" "$progress" >/dev/null 2>&1 &
+pid=$!
+last=""
+show() {
+    local line pct text
+    line="$(grep -E '^(P |VERSION)' "$progress" | tail -n 1)"
+    [[ -n $line && $line != "$last" ]] || return 0
+    last=$line
+    case "$line" in
+    "P "*) read -r _ pct text <<<"$line"; printf '  %3s%%  %s\n' "$pct" "$text" ;;
+    "VERSION "*) echo "  It is Ollie OS ${line#VERSION }." ;;
+    esac
+}
+while kill -0 "$pid" 2>/dev/null; do show; sleep 2; done
+wait "$pid"
+show
+result="$(grep -E '^(DONE|ERROR|NOTOLLIE)' "$progress" | tail -n 1)"
+rm -f "$progress"
+case "$result" in
+DONE) ;;
+NOTOLLIE) die "$name is not an Ollie OS file." ;;
+ERROR*) die "${result#ERROR }" ;;
+*) die "Recovery Mode's helper stopped (see /var/log/ollie-recovery.log)." ;;
+esac
+
+printf '\n%s%s  The new Ollie OS is on!%s\n' "$green" "$bold" "$reset"
+echo "  After the restart: pick the language, Full or Data Saver, then make your"
+echo "  username and password. Your files, apps and Firefox logins will be there."
+echo "  (If something is wrong, pick \"Ollie OS (before the update)\" on the start-up"
+echo "  menu in the first 10 minutes.)"
+printf '\n  Restarting in 15 seconds (Ctrl+C to restart later yourself)...\n'
+sleep 15
+sudo -n systemctl reboot || systemctl reboot
