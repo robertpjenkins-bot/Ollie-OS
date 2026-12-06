@@ -344,10 +344,35 @@ def usb_drives():
     return drives
 
 
+def usb_log(text):
+    """What happened with the USB drive, in Ollie AI/USB drive log.txt (to find out why, if it goes wrong)."""
+    try:
+        with open(os.path.join(FOLDER, "USB drive log.txt"), "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+    except OSError:
+        pass
+
+
 def mount_drive(dev):
-    """Mounts a USB drive's part (as the person, like the file manager does); its folder."""
-    subprocess.run(["udisksctl", "mount", "--no-user-interaction", "-b", dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-    return next((d["mount"] for d in usb_drives() if d["dev"] == dev), "")
+    """Mounts a USB drive's part (as the person, like the file manager does; after
+    formatting it can take a few seconds to be seen); its folder."""
+    for i in range(10):
+        r = subprocess.run(["udisksctl", "mount", "--no-user-interaction", "-b", dev], capture_output=True, text=True, timeout=60)
+        mp = next((d["mount"] for d in usb_drives() if d["dev"] == dev), "")
+        if mp:
+            return mp
+        usb_log("mount %s: %s" % (dev, (r.stderr or r.stdout).strip()))
+        subprocess.run(["sudo", "-n", "udevadm", "trigger", "--settle", dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        time.sleep(2)
+    # (udisks would not: mounted by root, in /run/media/ollie-brains, then made the person's.)
+    mp = "/run/media/ollie-brains"
+    subprocess.run(["sudo", "-n", "mkdir", "-p", mp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    r = subprocess.run(["sudo", "-n", "mount", dev, mp], capture_output=True, text=True, timeout=60)
+    usb_log("mount %s as root: %s" % (dev, (r.stderr or "ok").strip()))
+    if r.returncode == 0:
+        subprocess.run(["sudo", "-n", "chown", "%d:%d" % (os.getuid(), os.getgid()), mp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return mp
+    return ""
 
 
 def models_dir():
@@ -363,7 +388,10 @@ def models_dir():
     for c in cands + ["/var/lib/ollama", "/var/lib/ollama/models", "/var/lib/ollama/.ollama/models", "/usr/share/ollama/.ollama/models"]:
         if subprocess.run(["sudo", "-n", "test", "-d", c + "/manifests"]).returncode == 0:
             return c
-    return ""
+    # (Anywhere else Ollama might keep them.)
+    out = subprocess.run(["sudo", "-n", "find", "/var/lib/ollama", "/usr/share/ollama", "/root/.ollama", "-maxdepth", "5", "-type", "d", "-name", "manifests"],
+                         capture_output=True, text=True, timeout=60).stdout.split()
+    return os.path.dirname(out[0]) if out else ""
 
 
 def model_layer(base, name):
@@ -664,6 +692,8 @@ class Chat:
         it is already a drive formatted for brains."""
         def say(text, pct=None, done=False, error=False):
             self.usb = {"text": text, "pct": pct, "done": done, "error": error, "busy": not (done or error)}
+            if pct is None or error or done:
+                usb_log(("ERROR " if error else "") + text)
             self.write()
         try:
             drive = next((d for d in usb_drives() if d["dev"] == dev), None)
@@ -678,6 +708,7 @@ class Chat:
                     if any(d["dev"] == dev and d["mount"] for d in usb_drives()):
                         return say("The USB drive is in use (a file on it is open?). Close it and try again. Nothing was erased.", error=True)
                 r = subprocess.run(["sudo", "-n", "mkfs.ext4", "-F", "-q", "-L", BRAINS_LABEL, dev], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=1800)
+                usb_log("mkfs.ext4 %s: %s" % (dev, r.stderr.strip() or "ok"))
                 if r.returncode:
                     return say("The USB drive could not be formatted: %s" % (r.stderr.strip().splitlines() or ["unknown"])[-1], error=True)
                 subprocess.run(["sudo", "-n", "udevadm", "settle"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
@@ -692,6 +723,9 @@ class Chat:
                 return say("The USB drive " + drive["label"] + " could not be opened.", error=True)
             say("Looking at the brains")
             base, names = models_dir(), ollama_names() or []
+            usb_log("drive %s (%s, %s) at %s; Ollama's models in %r: %s" % (dev, drive["label"], drive["fs"], mp, base, ", ".join(names)))
+            if not base:
+                return say("Ollie AI could not find where Ollama keeps the brains. (See \u201cUSB drive log.txt\u201d in the Ollie AI folder.)", error=True)
             plan = []
             for n in names:
                 layer = model_layer(base, n) if base else None
@@ -705,7 +739,7 @@ class Chat:
                     modelfile = ""
                 plan.append((n, layer[0], layer[1], modelfile))
             if not plan:
-                return say("There are no brains on this computer to copy.", error=True)
+                return say("There are no brains on this computer to copy%s." % (" (Ollama has: %s, but their files were not found)" % ", ".join(names) if names else ""), error=True)
             dest = os.path.join(mp, USB_DIR)
             os.makedirs(dest, exist_ok=True)
             split = drive["fs"] == "vfat"
@@ -782,7 +816,9 @@ class Chat:
         except PermissionError as e:
             say("Ollie AI was not allowed to write on the USB drive (error 13: %s). Press Copy again: the drive is formatted for brains first. Nothing was deleted." % e.filename, error=True)
         except Exception as e:
-            say("Something went wrong: %s. Nothing was deleted." % e, error=True)
+            import traceback
+            usb_log(traceback.format_exc())
+            say("Something went wrong: %s. Nothing was deleted. (Details: \u201cUSB drive log.txt\u201d in the Ollie AI folder.)" % e, error=True)
 
     def teammate(self):
         """The teammate brain (size, model), when one is picked, downloaded and not the one in use."""
