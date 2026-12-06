@@ -252,6 +252,46 @@ def ollama_reason():
     return re.sub(r"\s+", " ", hits[-1])[-200:] if hits else ""
 
 
+TOOLISH = re.compile(r'\s*(```(?:json)?\s*)?(<tool_call>\s*)?[\[{]\s*\{?\s*"(name|function)"')
+
+
+def text_tool_calls(content):
+    """Tool calls a brain wrote as text (Qwen sometimes does: {"name": "make_app",
+    "arguments": {...}}, maybe in ```json or <tool_call>) instead of calling
+    them: read as calls. [] if it is not that."""
+    if not TOOLISH.match(content or ""):
+        return []
+    t = re.sub(r"^\s*```(?:json)?|```\s*$|</?tool_call>", "", content.strip()).strip()
+    items = []
+    try:
+        d = json.loads(t, strict=False)
+        items = d if isinstance(d, list) else [d]
+    except ValueError:
+        # (Not quite JSON, often a long app: its name and HTML are taken out.)
+        name = re.search(r'"name"\s*:\s*"([^"]+)"', t)
+        app = re.search(r'"arguments"\s*:\s*\{\s*"name"\s*:\s*"([^"]*)"\s*,\s*"html"\s*:\s*"(.*)"\s*\}\s*\}?\s*$', t, re.S)
+        if name and name.group(1) == "make_app" and app:
+            try:
+                html = json.loads('"%s"' % app.group(2), strict=False)
+            except ValueError:
+                html = codecs.decode(app.group(2), "unicode_escape", "replace")
+            items = [{"name": "make_app", "arguments": {"name": app.group(1), "html": html}}]
+    calls = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        fn = it.get("function") if isinstance(it.get("function"), dict) else it
+        name, args = fn.get("name"), fn.get("arguments", fn.get("parameters", {}))
+        if isinstance(args, str):
+            try:
+                args = json.loads(args, strict=False)
+            except ValueError:
+                args = {}
+        if name in {t["function"]["name"] for t in TOOLS}:
+            calls.append({"function": {"name": name, "arguments": args if isinstance(args, dict) else {}}})
+    return calls
+
+
 class BrainStopped(Exception):
     """Ollama stopped before the brain answered (said kindly in the chat)."""
 
@@ -1084,6 +1124,13 @@ class Chat:
             content, calls = self.stream(shown, model, history, tools_ok)
             if self.stop:
                 break
+            if not calls and tools_ok:
+                calls = text_tool_calls(content)  # (written as text: done all the same)
+                with self.lock:
+                    if calls:
+                        shown["text"] = ""
+                    elif TOOLISH.match(content):
+                        shown["text"] = clean(content)  # (not a call after all: shown as it is)
             history.append({"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})})
             if not calls and not tools_ok:
                 # A model without tools asks for files with one line.
@@ -1245,6 +1292,18 @@ class Chat:
                     content += msg["content"]
                     if re.match(r"\s*(ASK|LIST|FIND|READ):", content):
                         continue  # (a question or a look at files: not shown as it is written)
+                    if TOOLISH.match(content):
+                        # A tool call written as text (often a whole app): not shown
+                        # as code; what it is making, and how far it is.
+                        app = re.search(r'"arguments"\s*:\s*\{\s*"name"\s*:\s*"([^"]*)"', content)
+                        lines = content.count("\\n") + content.count("\n")
+                        if time.time() - last_write > 0.3:
+                            with self.lock:
+                                shown["text"] = "*Writing the app \u201c%s\u201d\u2026 (%d lines so far)*" % (app.group(1), lines) if app else "*Working on it\u2026*"
+                            self.do("Writing the app's code (%d lines)" % lines if app else "Getting ready")
+                            self.write()
+                            last_write = time.time()
+                        continue
                     with self.lock:
                         shown["text"] = clean(re.sub(r"<think>.*?(</think>|$)", "", content, flags=re.S).strip())
                     if time.time() - last_write > 0.12:
