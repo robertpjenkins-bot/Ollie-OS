@@ -2,9 +2,11 @@
 // panel down the right of the screen (Plasma's layer shell). Windows key + A
 // opens and closes it; Escape closes it.
 // Reads what to show from the JSON file ai.py writes (state=FILE): status
-// (ready, notsetup, downloading, error, noserver, nomodel), messages, busy...
+// (ready, pick: no brain in use yet, notsetup: off, noserver), the brains,
+// a download (size, pct, text or error), messages, busy...
 // Says on the console: OLLIE-AI ask "TEXT" | new | stop | app N | folder |
-// setup small|medium|large | quit.
+// on | get SIZE | use SIZE | remove SIZE | retry | quit (SIZE: small,
+// medium or large: the brains, downloaded, switched and deleted here).
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -40,6 +42,7 @@ Window {
 
     property var st: ({ status: "noserver", messages: [], busy: false, sizes: {}, mem: 0 })
     property int shownCount: 0
+    property bool showBrains: false
     function load() {
         const x = new XMLHttpRequest();
         x.onreadystatechange = function () {
@@ -93,65 +96,103 @@ Window {
                         color: win.dim; font.pixelSize: 13
                     }
                 }
-                ToolButton { text: "New chat"; visible: win.st.status === "ready"; onClicked: win.say("new") }
+                ToolButton { text: "New chat"; visible: win.st.status === "ready" && !win.showBrains; onClicked: win.say("new") }
+                ToolButton { text: win.showBrains ? "Chat" : "Brains"; visible: win.st.status === "ready"; onClicked: win.showBrains = !win.showBrains }
                 ToolButton { text: "Folder"; onClicked: win.say("folder") }
                 ToolButton { text: "✕"; font.pixelSize: 18; onClicked: win.say("quit") }
             }
 
-            // --- Not set up, or its model is missing: pick a size ---
+            // --- Off (said No, or an older Ollie OS): turn it on ---
             ColumnLayout {
-                visible: win.st.status === "notsetup" || win.st.status === "nomodel"
+                visible: win.st.status === "notsetup"
                 Layout.fillWidth: true
                 spacing: 10
                 Label {
                     Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.ink; font.pixelSize: 16
-                    text: "Pick how big Ollie AI's brain should be. It is downloaded once, then works without the internet. Bigger is smarter but needs more memory. This computer has " + win.st.mem + " GB."
+                    text: "Ollie AI is off. Turn it on to get Ollama, the program that runs it, then pick its brain."
                 }
-                Repeater {
-                    model: [["small", "Small", "Quick, works on most computers"], ["medium", "Medium", "Smarter"], ["large", "Large", "The smartest"]]
-                    delegate: Button {
-                        required property var modelData
-                        readonly property var info: win.st.sizes[modelData[0]] || { mem: 0, gb: 0 }
-                        readonly property bool fits: win.st.mem >= info.mem
-                        Layout.fillWidth: true
-                        enabled: fits
-                        highlighted: modelData[0] === (win.st.mem >= 16 ? "large" : win.st.mem >= 12 ? "medium" : "small")
-                        text: modelData[1] + ": " + modelData[2] + " (about " + info.gb + " GB download" + (fits ? ")" : ", needs " + info.mem + " GB of memory)")
-                        onClicked: win.say("setup " + modelData[0])
-                    }
-                }
+                Button { text: "Turn on Ollie AI"; highlighted: true; onClicked: win.say("on") }
+            }
+            Label {
+                visible: win.st.status === "noserver"
+                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.ink; font.pixelSize: 16
+                text: "Ollie AI is starting\u2026"
             }
 
-            // --- Getting ready ---
+            // --- The brains: download, use, delete (and how a download goes) ---
             ColumnLayout {
-                visible: win.st.status === "downloading" || win.st.status === "noserver" || win.st.status === "error"
+                visible: win.st.status === "pick" || (win.st.status === "ready" && win.showBrains)
                 Layout.fillWidth: true
                 spacing: 10
                 Label {
-                    Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 16
-                    color: win.st.status === "error" ? "#FF8A80" : win.ink
-                    text: win.st.status === "downloading" ? "Getting Ollie AI ready…\n" + win.st.note.replace(/^\d+ /, "")
-                        : win.st.status === "error" ? win.st.note
-                        : "Ollie AI is starting…"
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.ink; font.pixelSize: 16
+                    text: win.st.status === "pick"
+                        ? "Pick Ollie AI's brain. It is downloaded once, then works without the internet. Bigger is smarter but needs more memory (this computer has " + win.st.mem + " GB)."
+                        : "Ollie AI's brains. You can download more and switch between them (this computer has " + win.st.mem + " GB of memory)."
                 }
-                Button {
-                    visible: win.st.status === "error"
-                    text: "Try again"
-                    highlighted: true
-                    onClicked: win.say("retry")
+                Repeater {
+                    model: [["small", "Small", "Quick (Phi-4-mini)"], ["medium", "Medium", "Smarter, great at explaining (Gemma 4 E4B)"], ["large", "Large", "The smartest, best at building apps (Qwen2.5-Coder 14B)"]]
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property var b: (win.st.brains || {})[modelData[0]] || { downloaded: false, fits: false, gb: 0, mem: 0 }
+                        readonly property bool inUse: win.st.size === modelData[0] && win.st.status === "ready"
+                        readonly property bool getting: (win.st.download || {}).size === modelData[0] && !(win.st.download || {}).error
+                        Layout.fillWidth: true
+                        implicitHeight: row.implicitHeight + 20
+                        radius: 12
+                        color: inUse ? "#13403E" : win.bubble
+                        border.color: inUse ? win.teal : "transparent"
+                        RowLayout {
+                            id: row
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 8
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 2
+                                Label { text: modelData[1] + (inUse ? "  \u2713 in use" : b.downloaded ? "  (downloaded)" : ""); color: win.ink; font.pixelSize: 16; font.bold: true }
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                                    text: modelData[2] + " \u00b7 about " + b.gb + " GB" + (b.fits ? "" : " \u00b7 needs " + b.mem + " GB of memory")
+                                }
+                            }
+                            Button {
+                                visible: !b.downloaded && !getting
+                                enabled: b.fits && !(win.st.download || {}).size
+                                text: "Download"
+                                onClicked: win.say("get " + modelData[0])
+                            }
+                            Label { visible: getting; text: "Downloading\u2026"; color: win.teal }
+                            Button { visible: b.downloaded && !inUse; text: "Use"; highlighted: true; onClicked: { win.say("use " + modelData[0]); win.showBrains = false; } }
+                            Button { visible: b.downloaded && !inUse; text: "Delete"; onClicked: win.say("remove " + modelData[0]) }
+                        }
+                    }
+                }
+                // How a download goes, or why it stopped.
+                Label {
+                    visible: !!(win.st.download || {}).size || !!(win.st.download || {}).error
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 14
+                    color: (win.st.download || {}).error ? "#FF8A80" : win.ink
+                    text: (win.st.download || {}).error || (win.st.download || {}).text || ""
                 }
                 ProgressBar {
                     Layout.fillWidth: true
-                    visible: win.st.status === "downloading"
+                    visible: !!(win.st.download || {}).size && !(win.st.download || {}).error
                     from: 0; to: 100
-                    value: parseInt(win.st.note) || 0
+                    value: (win.st.download || {}).pct || 0
+                }
+                Button {
+                    visible: !!(win.st.download || {}).error
+                    text: "Try again"
+                    highlighted: true
+                    onClicked: win.say("retry")
                 }
             }
 
             // --- The chat ---
             ListView {
                 id: list
-                visible: win.st.status === "ready"
+                visible: win.st.status === "ready" && !win.showBrains
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -196,11 +237,11 @@ Window {
                 }
                 ScrollBar.vertical: ScrollBar {}
             }
-            Item { visible: win.st.status !== "ready"; Layout.fillHeight: true }
+            Item { visible: win.st.status !== "ready" || win.showBrains; Layout.fillHeight: true }
 
             // --- Typing ---
             RowLayout {
-                visible: win.st.status === "ready"
+                visible: win.st.status === "ready" && !win.showBrains
                 Layout.fillWidth: true
                 spacing: 8
                 ScrollView {

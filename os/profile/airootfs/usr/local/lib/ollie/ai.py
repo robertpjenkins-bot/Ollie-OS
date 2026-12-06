@@ -39,6 +39,9 @@ STATE = os.path.join(RUN, "ollie-ai-state.json")
 QML = "/usr/local/share/ollie/ai.qml"
 WORDS = "/usr/local/share/ollie/scanner-words.txt"
 SIZES = {"small": ("phi4-mini", 8, 2.5), "medium": ("gemma4:e4b", 12, 5), "large": ("qwen2.5-coder:14b", 16, 9)}
+# Each brain's models (the first the model library has is downloaded).
+CANDIDATES = {"small": ["phi4-mini"], "medium": ["gemma4:e4b", "gemma3n:e4b"], "large": ["qwen2.5-coder:14b"]}
+GETTING = "/run/ollie-ai-download-size"
 # Models Ollama cannot give tools to: they ask for files with a line of text
 # (LIST: / FIND: / READ:), and an app they write in an ```html block is made
 # and opened by itself.
@@ -269,8 +272,7 @@ class Chat:
         self.busy = False
         self.stop = False
         self.started = time.strftime("%Y-%m-%d %H-%M")
-        self.status = "ready"
-        self.note = ""
+        self.refresh_status()
         self.write()
 
     def tools_ok(self):
@@ -303,27 +305,47 @@ class Chat:
         self.mem = mem
         self.model = c.get("MODEL", "")
         self.size = c.get("SIZE", "")
-        down = ""
+        self.on = bool(c.get("ON") or self.model)
+        # A download: which brain, how far, or its error.
+        down, getting = "", ""
         try:
             down = open(STATUS).read().strip()
         except OSError:
             pass
-        if not self.model:
-            self.status, self.note = "notsetup", ""
-            return
+        try:
+            getting = open(GETTING).read().strip()
+        except OSError:
+            pass
+        self.download = {}
         if down and down != "DONE":
             if down.startswith("ERROR"):
-                self.status, self.note = "error", down[6:]
+                self.download = {"size": getting, "error": down[6:]}
             else:
-                self.status, self.note = "downloading", down
-            return
+                pct = down.split(" ", 1)
+                self.download = {"size": getting, "pct": int(pct[0]) if pct[0].isdigit() else 0, "text": pct[1] if len(pct) > 1 else down}
+        # Which brains are downloaded (Ollama's list).
+        names, self.server = [], False
         try:
             with urllib.request.urlopen(API + "/api/tags", timeout=3) as r:
                 names = [m.get("name", "") for m in json.load(r).get("models", [])]
-            self.status = "ready" if any(n == self.model or n.startswith(self.model + ":") for n in names) else "nomodel"
-            self.note = ""
+            self.server = True
         except Exception:
-            self.status, self.note = "noserver", ""
+            pass
+        def has(m):
+            return any(n == m or n == m + ":latest" for n in names)
+        self.brains = {}
+        for k, (model, need, gb) in SIZES.items():
+            got = next((m for m in CANDIDATES[k] if has(m)), "")
+            self.brains[k] = {"model": got or model, "mem": need, "gb": gb, "downloaded": bool(got), "fits": mem >= need}
+        self.note = ""
+        if not self.on:
+            self.status = "notsetup"            # (turned off at the first start, or older Ollie OS)
+        elif self.model and self.server and has(self.model):
+            self.status = "ready"               # (a download of another brain may be going on)
+        elif not self.server and not self.download:
+            self.status = "noserver"
+        else:
+            self.status = "pick"                # no brain in use yet: the brains list
 
     def write(self):
         if not hasattr(self, "mem"):
@@ -331,7 +353,7 @@ class Chat:
         with self.lock:
             st = {"status": self.status, "note": self.note, "busy": self.busy, "model": getattr(self, "model", ""),
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
-                  "sizes": {k: {"model": v[0], "mem": v[1], "gb": v[2]} for k, v in SIZES.items()}}
+                  "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {})}
         tmp = STATE + ".new"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f)
@@ -477,10 +499,13 @@ def main():
         while ui.poll() is None:
             time.sleep(1.5)
             if not chat.busy:
-                before = (chat.status, chat.note)
+                before = (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains))
                 chat.refresh_status()
-                if (chat.status, chat.note) != before:
-                    chat.write()
+                if (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains)) != before:
+                    if chat.model != before[1] and before[1]:
+                        chat.new()  # (another brain: a new chat, with its own instructions)
+                    else:
+                        chat.write()
     threading.Thread(target=tick, daemon=True).start()
 
     for line in ui.stdout:
@@ -501,20 +526,21 @@ def main():
                 save_app(title.group(1).strip() if title else "My App", m["app"])
         elif cmd == "folder":
             subprocess.Popen(["dolphin", FOLDER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-        elif cmd == "retry":
-            size = chat.conf().get("SIZE", "")
-            if size in SIZES:
-                subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--no-block", "--unit=ollie-ai-setup-%d" % os.getpid(),
-                                "/usr/local/bin/ollie-ai-setup", "yes", size], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                time.sleep(1)
+        elif cmd in ("get", "use", "remove", "on", "retry"):
+            # The brains: download one, use one, delete one; turn Ollie AI on; try again.
+            if cmd == "retry":
+                cmd, rest = "get", (chat.download.get("size") or chat.conf().get("SIZE", ""))
+            args = ["yes"] if cmd == "on" else [cmd, rest]
+            if cmd == "on" or rest in SIZES:
+                subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--no-block", "--unit=ollie-ai-%s-%d-%d" % (cmd, os.getpid(), int(time.time())),
+                                "/usr/local/bin/ollie-ai-setup"] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1.5)
+                old = chat.model
                 chat.refresh_status()
-                chat.write()
-        elif cmd == "setup" and rest in SIZES:
-            subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--no-block", "--unit=ollie-ai-setup-%d" % os.getpid(),
-                            "/usr/local/bin/ollie-ai-setup", "yes", rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(1)
-            chat.refresh_status()
-            chat.write()
+                if chat.model != old and old:
+                    chat.new()
+                else:
+                    chat.write()
         elif cmd == "quit":
             ui.terminate()
             break

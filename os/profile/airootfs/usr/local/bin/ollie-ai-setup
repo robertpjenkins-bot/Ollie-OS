@@ -1,28 +1,49 @@
 #!/bin/bash
-# Ollie AI's setup (root; the first start runs it as a system job):
-#   ollie-ai-setup yes small|medium|large   turn Ollie AI on: Ollama (the program
-#                                           that runs AI models on this computer,
-#                                           with the graphics chip if it can) and
-#                                           the model of that size, downloaded
-#   ollie-ai-setup no                       take Ollie AI away (it is deleted)
-#   ollie-ai-setup --again                  "no" again, at each start of a USB
-#                                           drive that does not keep changes
-# The models (open models that run on the computer itself):
+# Ollie AI's setup (root; the first start and the Ollie AI window run it as a
+# system job):
+#   ollie-ai-setup yes [SIZE]   turn Ollie AI on: Ollama (the program that runs
+#                               AI models on this computer, with the graphics
+#                               chip's version when there is one); with SIZE,
+#                               that brain is downloaded too
+#   ollie-ai-setup get SIZE     download a brain (small, medium or large) and
+#                               use it
+#   ollie-ai-setup use SIZE     use a brain that is downloaded
+#   ollie-ai-setup remove SIZE  delete a downloaded brain (frees its space)
+#   ollie-ai-setup no           take Ollie AI away (it is deleted)
+#   ollie-ai-setup --again      "no" again, at each start of a USB drive that
+#                               does not keep changes, and after updaters
+# The brains (open models that run on the computer itself):
 #   small   phi4-mini           about 2.5 GB, needs 8 GB of memory
 #   medium  gemma4:e4b          about 5 GB,   needs 12 GB of memory
 #           (gemma3n:e4b if the model library has no gemma4:e4b)
 #   large   qwen2.5-coder:14b   about 9 GB,   needs 16 GB of memory
 # (Qwen2.5-Coder: strong at writing code, so at building apps. Gemma: good at
 # talking and explaining. Phi-4-mini: small and quick.)
-# Remembered in /etc/ollie/ai (SIZE= MODEL=, or NO=1); how the download goes
-# in /run/ollie-ai-download ("PERCENT TEXT", then "DONE" or "ERROR TEXT").
+# Remembered in /etc/ollie/ai (ON=1, SIZE= and MODEL= of the brain in use; or
+# NO=1). How a download goes: /run/ollie-ai-download ("PERCENT TEXT", then
+# "DONE" or "ERROR TEXT"), and which brain: /run/ollie-ai-download-size.
 set -uo pipefail
-readonly CONF=/etc/ollie/ai STATUS=/run/ollie-ai-download ON_DRIVE=ollie-ai-no
+readonly CONF=/etc/ollie/ai STATUS=/run/ollie-ai-download GETTING=/run/ollie-ai-download-size ON_DRIVE=ollie-ai-no
+readonly API=http://127.0.0.1:11434
 BOOTMNT="$(readlink -f /run/ollie-bootdir 2>/dev/null || true)"
 [[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
 
 models_of() { case "$1" in small) echo phi4-mini ;; medium) echo gemma4:e4b gemma3n:e4b ;; large) echo qwen2.5-coder:14b ;; *) return 1 ;; esac; }
 say() { echo "$*" >"$STATUS.new" && chmod 0644 "$STATUS.new" && mv -f "$STATUS.new" "$STATUS"; }
+setting() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1; }
+remember() { # remember SIZE MODEL: Ollie AI is on, and uses that brain
+    mkdir -p /etc/ollie
+    printf 'ON=1\nSIZE=%s\nMODEL=%s\n' "$1" "$2" >"$CONF.new" && chmod 0644 "$CONF.new" && mv -f "$CONF.new" "$CONF"
+}
+# The brain of SIZE that is downloaded (Ollama's list), if one is.
+downloaded() { # downloaded SIZE
+    local tags m
+    tags="$(curl -fs "$API/api/tags" 2>/dev/null)" || return 1
+    for m in $(models_of "$1"); do
+        grep -q "\"name\":\"$m\(:latest\)\?\"" <<<"${tags// /}" && { echo "$m"; return 0; }
+    done
+    return 1
+}
 
 remove_ai() {
     systemctl disable --now ollama.service >/dev/null 2>&1
@@ -36,11 +57,65 @@ remove_ai() {
     command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null
 }
 
+# Ollama installed and running (waiting for the internet first: at the first
+# start Wi-Fi may still be connecting).
+ollama_ready() {
+    if ! pacman -Q ollama >/dev/null 2>&1; then
+        say "0 Waiting for the internet"
+        nm-online -q -t 300 2>/dev/null
+        say "0 Getting Ollama, the program that runs Ollie AI"
+        # (Not on the ISO, to keep it small: downloaded now, with fresh package lists.)
+        local i
+        for i in 1 2 3 4 5 6; do
+            pacman -Sy --needed --noconfirm archlinux-keyring ollama >/dev/null 2>&1 && break
+            sleep 20
+        done
+        pacman -Q ollama >/dev/null 2>&1 ||
+            { say "ERROR Ollama could not be installed. Is the internet connected? Press Try again."; return 1; }
+        # With the graphics chip, when there is a version of Ollama for it
+        # (much quicker answers); without, the processor does it.
+        local gpu extra=""
+        gpu="$(lspci 2>/dev/null | grep -iE 'vga|3d|display')"
+        if grep -qi nvidia <<<"$gpu"; then extra=ollama-cuda
+        elif grep -qiE 'amd|ati|intel' <<<"$gpu"; then extra=ollama-vulkan
+        fi
+        if [[ -n $extra ]] && pacman -Si "$extra" >/dev/null 2>&1; then
+            say "1 Getting Ollama for this computer's graphics chip"
+            yes | timeout 900 pacman -S --needed "$extra" >/dev/null 2>&1 || true
+        fi
+    fi
+    systemctl enable --now ollama.service >/dev/null 2>&1
+    local _
+    for _ in $(seq 1 60); do curl -fs "$API/api/version" >/dev/null 2>&1 && return 0; sleep 1; done
+    say "ERROR Ollama did not start. Press Try again (or restart the computer first)."
+    return 1
+}
+
+get() { # get SIZE: download that brain (the first of its models the library has) and use it
+    local size=$1 models model
+    models="$(models_of "$size")" || { echo "the size is small, medium or large" >&2; return 2; }
+    echo "$size" >"$GETTING" && chmod 0644 "$GETTING"
+    ollama_ready || return 1
+    # The internet, and the model library's name (up to 5 minutes).
+    say "2 Waiting for the internet"
+    nm-online -q -t 300 2>/dev/null
+    for _ in $(seq 1 60); do getent hosts registry.ollama.ai >/dev/null 2>&1 && break; sleep 5; done
+    for model in $models; do
+        say "2 Downloading Ollie AI's brain ($model)"
+        if python3 /usr/local/lib/ollie/ai.py --pull "$model" "$STATUS"; then
+            remember "$size" "$model"
+            say "DONE"
+            rm -f "$GETTING"
+            return 0
+        fi
+    done
+    return 1
+}
+
 case "${1:-}" in
 --again)
-    [[ "$(sed -n 's/^NO=//p' "$CONF" 2>/dev/null)" == 1 || (-n $BOOTMNT && -f $BOOTMNT/$ON_DRIVE) ]] || exit 0
+    [[ "$(setting NO)" == 1 || (-n $BOOTMNT && -f $BOOTMNT/$ON_DRIVE) ]] || exit 0
     remove_ai
-    exit 0
     ;;
 no)
     mkdir -p /etc/ollie && echo NO=1 >"$CONF"
@@ -49,51 +124,30 @@ no)
         mount -o remount,rw "$BOOTMNT" 2>/dev/null && { echo "No Ollie AI (ollie-ai-setup)" >"$BOOTMNT/$ON_DRIVE"; sync; mount -o remount,ro "$BOOTMNT"; }
     fi
     remove_ai
-    exit 0
     ;;
-yes) ;;
-*) echo "usage: ollie-ai-setup yes small|medium|large | no | --again" >&2; exit 2 ;;
-esac
-
-size=${2:-}
-models="$(models_of "$size")" || { echo "the size is small, medium or large" >&2; exit 2; }
-model=${models%% *}
-mkdir -p /etc/ollie && printf 'SIZE=%s\nMODEL=%s\n' "$size" "$model" >"$CONF"
-chmod 0644 "$CONF"
-
-# The internet first (at the first start Wi-Fi may still be connecting): up to
-# 5 minutes for a connection, and for the model library's name to be found.
-say "0 Waiting for the internet"
-nm-online -q -t 300 2>/dev/null
-for _ in $(seq 1 60); do getent hosts registry.ollama.ai >/dev/null 2>&1 && break; sleep 5; done
-say "0 Getting Ollama, the program that runs Ollie AI"
-# (Not on the ISO, to keep it small: downloaded now, with fresh package lists.)
-pacman -Q ollama >/dev/null 2>&1 || pacman -Sy --needed --noconfirm archlinux-keyring ollama >/dev/null 2>&1 ||
-    { say "ERROR Ollama could not be installed. Is the internet connected? Press Try again."; exit 1; }
-# With the graphics chip, when there is a version of Ollama for it (much
-# quicker answers); without, the processor does it.
-gpu="$(lspci 2>/dev/null | grep -iE 'vga|3d|display')"
-extra=""
-if grep -qi nvidia <<<"$gpu"; then extra=ollama-cuda
-elif grep -qiE 'amd|ati|intel' <<<"$gpu"; then extra=ollama-vulkan
-fi
-if [[ -n $extra ]] && pacman -Si "$extra" >/dev/null 2>&1; then
-    say "1 Getting Ollama for this computer's graphics chip"
-    yes | timeout 900 pacman -S --needed "$extra" >/dev/null 2>&1 || true
-fi
-systemctl enable --now ollama.service >/dev/null 2>&1
-for _ in $(seq 1 60); do curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
-curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 ||
-    { say "ERROR Ollama did not start. Press Try again (or restart the computer first)."; exit 1; }
-
-# The first of the size's models the model library has.
-for model in $models; do
-    printf 'SIZE=%s\nMODEL=%s\n' "$size" "$model" >"$CONF"
-    say "2 Downloading Ollie AI's brain ($model)"
-    if python3 /usr/local/lib/ollie/ai.py --pull "$model" "$STATUS"; then
-        say "DONE"
-        exit 0
+yes)
+    mkdir -p /etc/ollie
+    [[ -n "$(setting ON)$(setting MODEL)" ]] || printf 'ON=1\n' >"$CONF"
+    chmod 0644 "$CONF"
+    if [[ -n ${2:-} ]]; then
+        get "$2"
+    else
+        ollama_ready && say "DONE"
     fi
-done
-exit 1
-exit 0
+    ;;
+get)
+    get "${2:-}"
+    ;;
+use)
+    model="$(downloaded "${2:-}")" || { echo "that brain is not downloaded" >&2; exit 1; }
+    remember "$2" "$model"
+    ;;
+remove)
+    for model in $(models_of "${2:-}"); do curl -fs -X DELETE "$API/api/delete" -d "{\"model\":\"$model\"}" >/dev/null 2>&1; done
+    if [[ "$(setting SIZE)" == "${2:-}" ]]; then printf 'ON=1\n' >"$CONF"; fi
+    ;;
+*)
+    echo "usage: ollie-ai-setup yes [SIZE] | get SIZE | use SIZE | remove SIZE | no | --again" >&2
+    exit 2
+    ;;
+esac
