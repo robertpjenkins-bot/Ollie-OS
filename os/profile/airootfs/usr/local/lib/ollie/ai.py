@@ -168,22 +168,51 @@ def bad_files():
         return set()
 
 
-def add_gguf(path):
-    """A model file into Ollama (as ollie-NAME). A file it cannot take is
-    remembered (with its size), so it is not tried again and again."""
+def add_gguf(f):
+    """A model file found (an entry of found_gguf) into Ollama. A file it cannot
+    take is remembered (with its size), so it is not tried again and again.
+    One that came in parts (from a FAT32 USB drive) is joined first."""
+    path, joined = f["path"], ""
+    if f.get("parts"):
+        cache = os.path.join(HOME, ".cache/ollie-ai")
+        os.makedirs(cache, exist_ok=True)
+        joined = path = os.path.join(cache, os.path.basename(f["path"]))
+        try:
+            with open(joined, "wb") as out:
+                for p in f["parts"]:
+                    with open(p, "rb") as src:
+                        while True:
+                            b = src.read(8 << 20)
+                            if not b:
+                                break
+                            out.write(b)
+        except OSError:
+            if os.path.exists(joined):
+                os.remove(joined)
+            return False
+    # Its Modelfile (saved with it by "Copy brains here"): how it talks, its settings.
+    text = ""
+    if f.get("modelfile"):
+        try:
+            text = open(f["modelfile"], encoding="utf-8").read()
+        except OSError:
+            text = ""
+    lines = [l for l in text.splitlines() if not l.upper().startswith("FROM ")]
     mf = os.path.join(RUN, "ollie-ai-Modelfile-%d" % os.getpid())
-    with open(mf, "w") as f:
-        f.write('FROM "%s"\n' % path.replace('"', '\\"'))
+    with open(mf, "w", encoding="utf-8") as out:
+        out.write('FROM "%s"\n' % path.replace('"', '\\"') + "\n".join(lines) + "\n")
     try:
-        ok = subprocess.run(["ollama", "create", gguf_name(path), "-f", mf], stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL, timeout=1800).returncode == 0
+        ok = subprocess.run(["ollama", "create", f.get("name") or gguf_name(path), "-f", mf], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=3600).returncode == 0
     except Exception:
         ok = False
     os.remove(mf)
+    if joined and os.path.exists(joined):
+        os.remove(joined)
     if not ok:
         os.makedirs(os.path.dirname(BAD_FILE), exist_ok=True)
-        with open(BAD_FILE, "a") as f:
-            f.write("%s|%d\n" % (path, os.path.getsize(path)))
+        with open(BAD_FILE, "a") as out:
+            out.write("%s|%d\n" % (f["path"], f["bytes"]))
     return ok
 
 
@@ -201,27 +230,141 @@ def ollama_names(wait=0):
 
 def scan():
     """At each start (login): the folder, then every model file found in
-    Downloads or Ollie AI/Brains is added to Ollama by itself."""
+    Downloads or Ollie AI/Brains is added to Ollama by itself. (Brains on a
+    USB drive are shown in Ollie AI, to add if the person wants them.)"""
     make_folder()
     names = ollama_names(wait=180)
     if names is None:
         return
-    for f in found_gguf(names):
-        add_gguf(f["path"])
+    for f in found_gguf(names, usb=False):
+        add_gguf(f)
 
 
-def found_gguf(names):
-    """Model files in Downloads and Ollie AI/Brains not added to Ollama yet."""
+# --- Brains on a USB drive --------------------------------------------------------
+USB_DIR = "Ollie AI Brains"  # the folder on a USB drive
+PART = 3900 * 1024 * 1024  # FAT32 cannot hold a file of 4 GB or more: bigger ones go in parts
+
+
+def yes(v):
+    return v in (True, 1, "1")
+
+
+def usb_drives():
+    """The USB drives' parts that can hold files (mounted or not), not Ollie OS's own."""
+    try:
+        out = subprocess.run(["lsblk", "-J", "-b", "-o", "PATH,RM,HOTPLUG,TRAN,TYPE,FSTYPE,LABEL,SIZE,MOUNTPOINT,FSAVAIL"],
+                             capture_output=True, text=True, timeout=5).stdout
+        devs = json.loads(out).get("blockdevices", [])
+    except Exception:
+        return []
+    drives = []
+
+    def walk(d, usb):
+        usb = usb or d.get("tran") == "usb" or yes(d.get("rm")) or yes(d.get("hotplug"))
+        kids = d.get("children") or []
+        fs, label, mp = d.get("fstype") or "", d.get("label") or "", d.get("mountpoint") or ""
+        if (usb and not kids and fs in ("vfat", "exfat", "ntfs", "ntfs3", "ext4", "btrfs", "xfs")
+                and not label.upper().startswith(("OLLIE", "ARCH")) and not mp.startswith(("/run/archiso", "/boot", "/efi"))
+                and mp not in ("/", "/home", "/var")):
+            free = d.get("fsavail")
+            drives.append({"dev": d.get("path", ""), "label": label or os.path.basename(d.get("path", "")), "fs": fs,
+                           "mount": mp, "free_gb": round(int(free) / 1e9, 1) if free else None,
+                           "size_gb": round(int(d.get("size") or 0) / 1e9, 1)})
+        for c in kids:
+            walk(c, usb)
+    for d in devs:
+        walk(d, False)
+    return drives
+
+
+def mount_drive(dev):
+    """Mounts a USB drive's part (as the person, like the file manager does); its folder."""
+    subprocess.run(["udisksctl", "mount", "--no-user-interaction", "-b", dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+    return next((d["mount"] for d in usb_drives() if d["dev"] == dev), "")
+
+
+def models_dir():
+    """Where Ollama keeps its models (blobs and manifests: root's)."""
+    cands = []
+    try:
+        env = subprocess.run(["systemctl", "show", "ollama", "-p", "Environment", "--value"], capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r"OLLAMA_MODELS=(\S+)", env)
+        if m:
+            cands.append(m.group(1))
+    except Exception:
+        pass
+    for c in cands + ["/var/lib/ollama", "/var/lib/ollama/models", "/var/lib/ollama/.ollama/models", "/usr/share/ollama/.ollama/models"]:
+        if subprocess.run(["sudo", "-n", "test", "-d", c + "/manifests"]).returncode == 0:
+            return c
+    return ""
+
+
+def model_layer(base, name):
+    """The model's weights in Ollama (a GGUF file among its blobs): (path, size), or None."""
+    n, _, tag = name.partition(":")
+    parts = n.split("/")
+    if len(parts) == 1:
+        parts = ["registry.ollama.ai", "library"] + parts
+    elif len(parts) == 2:
+        parts = ["registry.ollama.ai"] + parts
+    out = subprocess.run(["sudo", "-n", "cat", os.path.join(base, "manifests", *parts, tag or "latest")], capture_output=True, timeout=10)
+    try:
+        layer = next(l for l in json.loads(out.stdout).get("layers", []) if l.get("mediaType") == "application/vnd.ollama.image.model")
+        return os.path.join(base, "blobs", layer["digest"].replace(":", "-")), int(layer["size"])
+    except Exception:
+        return None
+
+
+def file_name(name):
+    """A model's name as a file name: qwen2.5-coder:14b -> qwen2.5-coder-14b."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", re.sub(r":latest$", "", name)).strip("-.") or "model"
+
+
+def found_gguf(names, usb=True):
+    """Model files not added to Ollama yet: in Downloads and Ollie AI/Brains
+    (gguf files), and in the "Ollie AI Brains" folder of each USB drive
+    (saved there by Copy brains here: whole, or in parts, with a Modelfile)."""
     found, bad = [], bad_files()
+
+    def have(n):
+        return n in names or n + ":latest" in names
     for d in (os.path.join(HOME, "Downloads"), BRAINS_DIR):
         try:
             for f in sorted(os.listdir(d)):
                 p = os.path.join(d, f)
-                if (f.lower().endswith(".gguf") and os.path.isfile(p) and gguf_name(p) not in names and gguf_name(p) + ":latest" not in names
-                        and "%s|%d" % (p, os.path.getsize(p)) not in bad):
-                    found.append({"path": p, "file": f, "gb": round(os.path.getsize(p) / 1e9, 1)})
+                if f.lower().endswith(".gguf") and os.path.isfile(p) and not have(gguf_name(p)) and "%s|%d" % (p, os.path.getsize(p)) not in bad:
+                    found.append({"path": p, "file": f, "name": gguf_name(p), "bytes": os.path.getsize(p),
+                                  "gb": round(os.path.getsize(p) / 1e9, 1), "usb": ""})
         except OSError:
             pass
+    if not usb:
+        return found
+    for drive in usb_drives():
+        d = os.path.join(drive["mount"], USB_DIR) if drive["mount"] else ""
+        if not d or not os.path.isdir(d):
+            continue
+        files = sorted(os.listdir(d))
+        for f in files:
+            m = re.fullmatch(r"(.+)\.gguf(\.part0)?", f)
+            if not m:
+                continue
+            base = os.path.join(d, m.group(1))
+            parts = []
+            if m.group(2):
+                i = 0
+                while os.path.isfile("%s.gguf.part%d" % (base, i)):
+                    parts.append("%s.gguf.part%d" % (base, i))
+                    i += 1
+            size = sum(os.path.getsize(p) for p in parts) if parts else os.path.getsize(base + ".gguf")
+            modelfile = base + ".Modelfile" if os.path.isfile(base + ".Modelfile") else ""
+            name = gguf_name(base + ".gguf")
+            if modelfile:
+                n = re.search(r"^# ollie-name: (\S+)", open(modelfile, encoding="utf-8", errors="replace").read(), re.M)
+                name = n.group(1) if n else name
+            if have(name) or "%s|%d" % (base + ".gguf", size) in bad:
+                continue
+            found.append({"path": base + ".gguf", "file": m.group(1), "name": name, "bytes": size, "gb": round(size / 1e9, 1),
+                          "usb": drive["label"], "parts": parts, "modelfile": modelfile})
     return found
 
 
@@ -363,7 +506,8 @@ def make_folder():
                     "Brains put AI model files (.gguf) here (or in Downloads): Ollie AI finds\n"
                     "       them at each start and each time it opens, and adds them to its\n"
                     "       Brains list by itself\n\n"
-                    "Its brain (the AI model) is in /var/lib/ollama. It runs on this computer:\n"
+                    "Its brains (AI models) are in /var/lib/ollama; its Brains list can copy or move\n"
+                    "them to a USB drive. It runs on this computer:\n"
                     "nothing you type is sent to the internet.\n")
 
 
@@ -418,6 +562,7 @@ class Chat:
         self.history = [{"role": "system", "content": self.system()}]
         self.busy = False
         self.stop = False
+        self.usb = {}
         self.started = time.strftime("%Y-%m-%d %H-%M")
         self.refresh_status()
         self.write()
@@ -425,15 +570,122 @@ class Chat:
     def tools_ok(self):
         return tools_ok_for(getattr(self, "model", ""))
 
-    def add_files(self, paths):
-        """Model files into Ollama, one by one (the Brains list shows which)."""
-        for path in paths:
-            self.adding = os.path.basename(path)
+    def add_files(self, entries):
+        """Model files (found_gguf's entries) into Ollama, one by one (the Brains list shows which)."""
+        for f in entries:
+            self.adding = f["file"] + (" (from the USB drive)" if f.get("usb") else "")
             self.write()
-            add_gguf(path)
+            add_gguf(f)
         self.adding = ""
         self.refresh_status()
         self.write()
+
+    def copy_brains(self, dev, move):
+        """Every brain onto a USB drive's "Ollie AI Brains" folder (each one's
+        weights as a .gguf file, in parts on FAT32, and its Modelfile); with
+        MOVE, then deleted from this computer (only those copied whole)."""
+        def say(text, pct=None, done=False, error=False):
+            self.usb = {"text": text, "pct": pct, "done": done, "error": error, "busy": not (done or error)}
+            self.write()
+        try:
+            drive = next((d for d in usb_drives() if d["dev"] == dev), None)
+            if not drive:
+                return say("That USB drive is not there any more.", error=True)
+            say("Opening the USB drive " + drive["label"])
+            mp = drive["mount"] or mount_drive(dev)
+            if not mp:
+                return say("The USB drive " + drive["label"] + " could not be opened.", error=True)
+            say("Looking at the brains")
+            base, names = models_dir(), ollama_names() or []
+            plan = []
+            for n in names:
+                layer = model_layer(base, n) if base else None
+                if not layer:
+                    continue
+                try:
+                    req = urllib.request.Request(API + "/api/show", data=json.dumps({"model": n}).encode(), headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        modelfile = json.load(r).get("modelfile", "")
+                except Exception:
+                    modelfile = ""
+                plan.append((n, layer[0], layer[1], modelfile))
+            if not plan:
+                return say("There are no brains on this computer to copy.", error=True)
+            dest = os.path.join(mp, USB_DIR)
+            os.makedirs(dest, exist_ok=True)
+            split = drive["fs"] == "vfat"
+            # Already on the drive (the same size): not copied again.
+            def there(n, size):
+                f = os.path.join(dest, file_name(n) + ".gguf")
+                if os.path.isfile(f):
+                    return os.path.getsize(f) == size
+                parts, i = 0, 0
+                while os.path.isfile("%s.part%d" % (f, i)):
+                    parts += os.path.getsize("%s.part%d" % (f, i))
+                    i += 1
+                return i > 0 and parts == size
+            todo = [x for x in plan if not there(x[0], x[2])]
+            need = sum(x[2] for x in todo)
+            free = __import__("shutil").disk_usage(mp).free
+            if need + (64 << 20) > free:
+                return say("The brains need %.1f GB and the USB drive %s has %.1f GB free. Use a bigger drive, or delete a brain first."
+                           % (need / 1e9, drive["label"], free / 1e9), error=True)
+            copied, total = 0, max(1, need)
+            for n, blob, size, modelfile in plan:
+                f = os.path.join(dest, file_name(n))
+                mf = "# ollie-name: %s\n# (Ollie AI: this brain's settings. Its weights: %s.gguf)\n" % (n, file_name(n)) + "\n".join(
+                    l for l in modelfile.splitlines() if not l.startswith("#") and not l.upper().startswith("FROM ")) + "\n"
+                with open(f + ".Modelfile", "w", encoding="utf-8") as out:
+                    out.write(mf)
+                if (n, blob, size, modelfile) not in todo:
+                    continue
+                for old in [f + ".gguf"] + ["%s.gguf.part%d" % (f, i) for i in range(64)]:
+                    if os.path.exists(old):
+                        os.remove(old)
+                cat = subprocess.Popen(["sudo", "-n", "cat", blob], stdout=subprocess.PIPE)
+                written, part, out, last = 0, 0, None, 0
+                try:
+                    while True:
+                        b = cat.stdout.read(8 << 20)
+                        if not b:
+                            break
+                        while b:
+                            if out is None:
+                                out = open(("%s.gguf.part%d" % (f, part)) if split and size > PART else f + ".gguf", "wb")
+                            room = (PART - written % PART) if split and size > PART else len(b)
+                            out.write(b[:room])
+                            written += len(b[:room])
+                            b = b[room:]
+                            if split and size > PART and written % PART == 0:
+                                out.close()
+                                out, part = None, part + 1
+                        if copied + written - last > (128 << 20):
+                            last = copied + written
+                            say("Copying %s (%.1f of %.1f GB)" % (n, written / 1e9, size / 1e9), int(100 * (copied + written) / total))
+                finally:
+                    if out:
+                        out.flush()
+                        os.fsync(out.fileno())
+                        out.close()
+                    cat.wait()
+                if written != size:
+                    return say("Copying %s stopped (was the USB drive taken out?). Nothing was deleted." % n, error=True)
+                copied += size
+            say("Making sure it is all on the USB drive", 100)
+            os.sync()
+            gone = 0
+            if move:
+                for n, blob, size, _ in plan:
+                    if there(n, size):
+                        subprocess.run(["sudo", "-n", "/usr/local/bin/ollie-ai-setup", "remove-model", n], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        gone += size
+                self.refresh_status()
+            gb = sum(x[2] for x in plan) / 1e9
+            say(("Moved %d brains (%.1f GB) to %s: %.1f GB freed on this computer. To use one again, put the drive in and press Add."
+                 if move else "Copied %d brains (%.1f GB) to %s. Put the drive in any Ollie OS computer and press Add to use them there.")
+                % ((len(plan), gb, drive["label"], gone / 1e9) if move else (len(plan), gb, drive["label"])), done=True)
+        except Exception as e:
+            say("Something went wrong: %s. Nothing was deleted." % e, error=True)
 
     def teammate(self):
         """The teammate brain (size, model), when one is picked, downloaded and not the one in use."""
@@ -518,6 +770,7 @@ class Chat:
         self.others = [{"model": re.sub(r":latest$", "", n), "gb": round(sizes.get(n, 0) / 1e9, 1)} for n in names
                        if re.sub(r":latest$", "", n) not in known]
         self.found = found_gguf(names)
+        self.drives = usb_drives()
         self.note = ""
         if not self.on:
             self.status = "notsetup"            # (turned off at the first start, or older Ollie OS)
@@ -536,7 +789,8 @@ class Chat:
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
                   "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {}),
                   "team": self.teammate()[0], "others": getattr(self, "others", []), "found": getattr(self, "found", []),
-                  "adding": getattr(self, "adding", ""), "effort": effort()}
+                  "adding": getattr(self, "adding", ""), "effort": effort(),
+                  "drives": getattr(self, "drives", []), "usb": getattr(self, "usb", {})}
         tmp = STATE + ".new"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f)
@@ -716,8 +970,8 @@ def main():
         warm(chat.model)
         warm(chat.teammate()[1])
     # Model files found since the last start: added by themselves.
-    if chat.server and chat.found:
-        threading.Thread(target=chat.add_files, args=([f["path"] for f in chat.found],), daemon=True).start()
+    if chat.server and any(not f["usb"] for f in chat.found):
+        threading.Thread(target=chat.add_files, args=([f for f in chat.found if not f["usb"]],), daemon=True).start()
     env = dict(os.environ, QT_FORCE_STDERR_LOGGING="1", QT_MESSAGE_PATTERN="%{message}",
                QT_LOGGING_RULES="qml.debug=true;js.debug=true;default.debug=true", QML_XHR_ALLOW_FILE_READ="1")
     ui = subprocess.Popen(["qml6", QML, "--", "state=" + STATE], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
@@ -726,9 +980,9 @@ def main():
         while ui.poll() is None:
             time.sleep(1.5)
             if not chat.busy:
-                before = (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains), json.dumps(chat.others), json.dumps(chat.found))
+                before = (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains), json.dumps(chat.others), json.dumps(chat.found), json.dumps(chat.drives))
                 chat.refresh_status()
-                if (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains), json.dumps(chat.others), json.dumps(chat.found)) != before:
+                if (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains), json.dumps(chat.others), json.dumps(chat.found), json.dumps(chat.drives)) != before:
                     if chat.model != before[1] and before[1]:
                         chat.new()  # (another brain: a new chat, with its own instructions)
                     else:
@@ -776,9 +1030,16 @@ def main():
                 chat.new()
             else:
                 chat.write()
-        elif cmd == "add" and rest.lower().endswith(".gguf") and os.path.isfile(rest):
-            # A model file found on this computer: into Ollama, as ollie-NAME.
-            threading.Thread(target=chat.add_files, args=([rest],), daemon=True).start()
+        elif cmd == "add" and any(f["path"] == rest for f in chat.found):
+            # A model file found (on this computer or a USB drive): into Ollama.
+            threading.Thread(target=chat.add_files, args=([f for f in chat.found if f["path"] == rest],), daemon=True).start()
+        elif cmd in ("usb-copy", "usb-move") and any(d["dev"] == rest for d in chat.drives) and not chat.usb.get("busy"):
+            # Every brain onto a USB drive (and, to move them, then off this computer).
+            chat.usb = {"busy": True, "text": "Starting"}
+            threading.Thread(target=chat.copy_brains, args=(rest, cmd == "usb-move"), daemon=True).start()
+        elif cmd == "usb-ok":
+            chat.usb = {}
+            chat.write()
         elif cmd in ("get", "use", "remove", "on", "retry"):
             # The brains: download one, use one, delete one; turn Ollie AI on; try again.
             if cmd == "retry":

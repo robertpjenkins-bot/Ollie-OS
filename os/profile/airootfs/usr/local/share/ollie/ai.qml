@@ -11,7 +11,8 @@
 // adds to each answer) | use-model NAME | remove-model NAME (other models
 // Ollama has, found each time it opens) | add PATH (a .gguf model file found
 // in Downloads or Ollie AI/Brains) | effort fast|balanced|smart (Speed:
-// Fastest, Balanced or Smartest).
+// Fastest, Balanced or Smartest) | usb-copy DEV | usb-move DEV (every brain
+// onto a USB drive; moving frees the space here) | usb-ok.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -322,12 +323,76 @@ Window {
                             spacing: 6
                             Label {
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: win.ink; font.pixelSize: 15
-                                text: modelData.file + "  \u00b7 " + modelData.gb + " GB"
+                                text: modelData.file + "  \u00b7 " + modelData.gb + " GB" + (modelData.usb ? "  \u00b7 on the USB drive " + modelData.usb : "")
                             }
                             Button { text: "Add"; enabled: !win.st.adding; highlighted: true; onClicked: win.say("add " + modelData.path) }
                         }
                     }
                 }
+
+                // USB drive: copy or move every brain onto it (to free space, or
+                // to take them to another Ollie OS computer: there, Add).
+                Label {
+                    text: "USB drive"; color: win.ink; font.pixelSize: 16; font.bold: true
+                    Layout.topMargin: 6
+                }
+                Label {
+                    visible: (win.st.drives || []).length === 0
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                    text: "Put in a USB drive to copy or move all the brains onto it: to free space here, or to take them to another Ollie OS computer."
+                }
+                Repeater {
+                    model: win.st.drives || []
+                    delegate: Rectangle {
+                        id: drv
+                        required property var modelData
+                        property bool sure: false
+                        readonly property bool working: !!(win.st.usb || {}).busy
+                        Layout.fillWidth: true
+                        implicitHeight: urow.implicitHeight + 20
+                        radius: 12
+                        color: win.bubble
+                        ColumnLayout {
+                            id: urow
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 6
+                            Label {
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.ink; font.pixelSize: 15
+                                text: "\ud83d\udcbe " + drv.modelData.label + "  \u00b7 " + (drv.modelData.free_gb !== null ? drv.modelData.free_gb + " GB free of " : "") + drv.modelData.size_gb + " GB"
+                            }
+                            Label {
+                                visible: drv.sure
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: "#FFD36B"; font.pixelSize: 13
+                                text: "Move: each brain is copied onto the drive, checked, then deleted from this computer. Press Move again to go on."
+                            }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                Button { text: "Copy brains here"; enabled: !drv.working; onClicked: { drv.sure = false; win.say("usb-copy " + drv.modelData.dev); } }
+                                Button {
+                                    text: drv.sure ? "Move (sure)" : "Move brains here"
+                                    enabled: !drv.working
+                                    onClicked: { if (drv.sure) { drv.sure = false; win.say("usb-move " + drv.modelData.dev); } else drv.sure = true; }
+                                }
+                            }
+                        }
+                    }
+                }
+                Label {
+                    visible: !!(win.st.usb || {}).text
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; font.pixelSize: 14
+                    color: (win.st.usb || {}).error ? "#FF8A80" : (win.st.usb || {}).done ? win.teal : win.ink
+                    text: (win.st.usb || {}).text || ""
+                }
+                ProgressBar {
+                    Layout.fillWidth: true
+                    visible: !!(win.st.usb || {}).busy
+                    from: 0; to: 100
+                    indeterminate: (win.st.usb || {}).pct === null || (win.st.usb || {}).pct === undefined
+                    value: (win.st.usb || {}).pct || 0
+                }
+                Button { visible: !!((win.st.usb || {}).done || (win.st.usb || {}).error); text: "OK"; onClicked: win.say("usb-ok") }
 
                 // Teamwork: what it is.
                 Label {
