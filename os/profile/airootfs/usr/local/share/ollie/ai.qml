@@ -10,7 +10,8 @@
 // team SIZE | team model:NAME | team off (a second brain that checks and
 // adds to each answer) | use-model NAME | remove-model NAME (other models
 // Ollama has, found each time it opens) | add PATH (a .gguf model file found
-// in Downloads or Ollie AI/Brains).
+// in Downloads or Ollie AI/Brains) | effort fast|balanced|smart (Speed:
+// Fastest, Balanced or Smartest).
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -130,6 +131,28 @@ Window {
                 Top { text: win.showBrains ? "Back to chat" : "Brains"; visible: win.st.status === "ready"; onClicked: win.showBrains = !win.showBrains }
                 Top { text: "Folder"; onClicked: win.say("folder") }
             }
+            // Speed: how hard it thinks (Fastest: quick short answers, no
+            // thinking first; Smartest: it thinks it over first, slower).
+            RowLayout {
+                visible: win.st.status === "ready" && !win.showBrains
+                Layout.fillWidth: true
+                spacing: 6
+                Label { text: "Speed"; color: win.dim; font.pixelSize: 13 }
+                Repeater {
+                    model: [["fast", "\u26a1 Fastest"], ["balanced", "Balanced"], ["smart", "Smartest"]]
+                    delegate: Button {
+                        required property var modelData
+                        readonly property bool on: (win.st.effort || "fast") === modelData[0]
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 10
+                        Layout.minimumWidth: 0
+                        flat: true
+                        onClicked: win.say("effort " + modelData[0])
+                        contentItem: Label { text: parent.modelData[1]; color: parent.on ? "#04201C" : win.ink; font.pixelSize: 13; font.bold: parent.on; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
+                        background: Rectangle { radius: 8; color: parent.on ? win.teal : parent.hovered ? "#22306A" : "transparent"; border.color: parent.on ? win.teal : "#26346B" }
+                    }
+                }
+            }
 
             // --- Off (said No, or an older Ollie OS): turn it on ---
             ColumnLayout {
@@ -163,7 +186,7 @@ Window {
                     Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.ink; font.pixelSize: 16
                     text: win.st.status === "pick"
                         ? "Pick Ollie AI's brain. It is downloaded once, then works without the internet. Bigger is smarter but needs more memory (this computer has " + win.st.mem + " GB)."
-                        : "Ollie AI's brains. You can download more and switch between them (this computer has " + win.st.mem + " GB of memory)."
+                        : "Ollie AI's brains. You can download more and switch between them (this computer has " + win.st.mem + " GB of memory). The quickest is Small; on Speed, Fastest makes any brain quicker."
                 }
                 Repeater {
                     model: [["small", "Small", "Quick (Phi-4-mini)"], ["medium", "Medium", "Smarter, great at explaining (Gemma 4 E4B)"], ["large", "Large", "The smartest, best at building apps (Qwen2.5-Coder 14B)"]]

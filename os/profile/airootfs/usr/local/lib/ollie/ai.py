@@ -99,19 +99,56 @@ BRAINS_DIR = os.path.join(FOLDER, "Brains")  # model files (.gguf) to add, besid
 _caps = {}
 
 
-def tools_ok_for(model):
-    """Can Ollama give this model tools? (Its capabilities, else by its name.)"""
-    if not model:
-        return False
-    if model not in _caps:
+def caps_of(model):
+    """What Ollama says the model can do (tools, thinking...), or None."""
+    if model and model not in _caps:
         try:
             req = urllib.request.Request(API + "/api/show", data=json.dumps({"model": model}).encode(), headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=5) as r:
                 caps = json.load(r).get("capabilities")
-            _caps[model] = ("tools" in caps) if isinstance(caps, list) else None
+            _caps[model] = caps if isinstance(caps, list) else None
         except Exception:
-            _caps[model] = None
-    return _caps[model] if _caps[model] is not None else not model.startswith(NO_TOOLS)
+            return None  # (asked again next time)
+    return _caps.get(model)
+
+
+def tools_ok_for(model):
+    """Can Ollama give this model tools? (Its capabilities, else by its name.)"""
+    if not model:
+        return False
+    caps = caps_of(model)
+    return ("tools" in caps) if caps is not None else not model.startswith(NO_TOOLS)
+
+
+# How hard Ollie AI thinks (the person picks; Fastest unless they pick another):
+#   fast      no thinking out loud first, short answers, a small memory of the chat
+#   balanced  no thinking out loud first, the usual answers
+#   smart     the model thinks it over first (if it can), the biggest memory
+EFFORT_FILE = os.path.join(HOME, ".config/ollie/ai-effort")
+EFFORTS = {"fast": 8192, "balanced": 16384, "smart": 32768}  # its memory of the chat (tokens)
+FAST_NOTE = ("\n\nBe quick: answer in one to three short sentences, unless the person asks for more, "
+             "for a list or for an app or game (then make the whole thing).")
+
+
+def effort():
+    try:
+        e = open(EFFORT_FILE).read().strip()
+    except OSError:
+        e = ""
+    return e if e in EFFORTS else "fast"
+
+
+def warm(model):
+    """Load the model now (and keep it loaded an hour), so the first answer does not wait for it."""
+    def go():
+        try:
+            req = urllib.request.Request(API + "/api/generate", data=json.dumps({"model": model, "keep_alive": "60m"}).encode(),
+                                         headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=600).read()
+        except Exception:
+            pass
+    if model:
+        threading.Thread(target=go, daemon=True).start()
 
 
 def gguf_name(path):
@@ -499,7 +536,7 @@ class Chat:
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
                   "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {}),
                   "team": self.teammate()[0], "others": getattr(self, "others", []), "found": getattr(self, "found", []),
-                  "adding": getattr(self, "adding", "")}
+                  "adding": getattr(self, "adding", ""), "effort": effort()}
         tmp = STATE + ".new"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f)
@@ -519,6 +556,8 @@ class Chat:
             self.messages, self.history = [], [{"role": "system", "content": self.system()}]
             self.started = time.strftime("%Y-%m-%d %H-%M")
         self.write()
+        warm(self.model)
+        warm(self.teammate()[1])
 
     def ask(self, text):
         if self.busy or not text.strip():
@@ -625,11 +664,16 @@ class Chat:
 
     def stream(self, shown, model, history, tools_ok):
         body = {"model": model, "messages": history, "stream": True,
-                "options": {"num_ctx": 16384, "temperature": 0.6}}
+                "options": {"num_ctx": EFFORTS[effort()], "temperature": 0.6}, "keep_alive": "60m"}
+        if effort() == "fast" and history and history[0]["role"] == "system":
+            body["messages"] = [{"role": "system", "content": history[0]["content"] + FAST_NOTE}] + history[1:]
         if tools_ok:
             body["tools"] = TOOLS
-        if model.startswith("qwen3"):
-            body["think"] = False  # (quicker; only models that can think take it)
+        # Thinking out loud first (Gemma 4, Qwen 3...): only on Smartest. It is
+        # what makes them slow. (Only models that can think take "think".)
+        caps = caps_of(model)
+        if ("thinking" in caps) if caps is not None else model.startswith(("qwen3", "gemma4")):
+            body["think"] = effort() == "smart"
         req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
         content, calls, last_write = "", [], 0.0
         with urllib.request.urlopen(req, timeout=900) as r:
@@ -642,6 +686,10 @@ class Chat:
                 if d.get("error"):
                     raise RuntimeError(d["error"])
                 msg = d.get("message", {})
+                if msg.get("thinking") and not content and not shown["text"]:
+                    with self.lock:
+                        shown["text"] = "*Thinking it over\u2026*"
+                    self.write()
                 if msg.get("content"):
                     content += msg["content"]
                     with self.lock:
@@ -664,6 +712,9 @@ def main():
             scan()
         return
     chat = Chat()
+    if chat.status == "ready":  # (loading the brain now: the first answer comes sooner)
+        warm(chat.model)
+        warm(chat.teammate()[1])
     # Model files found since the last start: added by themselves.
     if chat.server and chat.found:
         threading.Thread(target=chat.add_files, args=([f["path"] for f in chat.found],), daemon=True).start()
@@ -702,6 +753,11 @@ def main():
                 save_app(title.group(1).strip() if title else "My App", m["app"])
         elif cmd == "folder":
             subprocess.Popen(["dolphin", FOLDER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        elif cmd == "effort" and rest in EFFORTS:
+            # How hard it thinks: Fastest, Balanced or Smartest.
+            os.makedirs(os.path.dirname(EFFORT_FILE), exist_ok=True)
+            open(EFFORT_FILE, "w").write(rest + "\n")
+            chat.write()
         elif cmd == "team":
             # Teamwork: a second brain checks and improves each answer.
             os.makedirs(os.path.dirname(TEAM_FILE), exist_ok=True)

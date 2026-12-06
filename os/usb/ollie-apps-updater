@@ -31,6 +31,38 @@ tell() { # tell msgbox|error TEXT
     fi
 }
 
+# A window with a progress bar that says what it is doing, step by step
+# (kdialog's, moved along over D-Bus); also written out, for a terminal.
+bar_svc="" bar_path=""
+bar_call() { # bar_call METHOD|--set PROPERTY ARGS...: to the window (if it is there)
+    [[ -n $bar_svc ]] || return 0
+    if [[ $1 == --set ]]; then
+        busctl --user set-property "$bar_svc" "$bar_path" org.kde.kdialog.ProgressDialog "$2" i "$3" >/dev/null 2>&1 ||
+            qdbus6 "$bar_svc" "$bar_path" org.freedesktop.DBus.Properties.Set org.kde.kdialog.ProgressDialog "$2" "$3" >/dev/null 2>&1
+    else
+        local m=$1
+        shift
+        busctl --user call "$bar_svc" "$bar_path" org.kde.kdialog.ProgressDialog "$m" ${1:+s} "$@" >/dev/null 2>&1 ||
+            qdbus6 "$bar_svc" "$bar_path" "org.kde.kdialog.ProgressDialog.$m" "$@" >/dev/null 2>&1
+    fi
+}
+bar_open() { # bar_open TEXT STEPS
+    echo "$1"
+    if command -v kdialog >/dev/null && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
+        local ref
+        ref="$(kdialog --title "$TITLE" --progressbar "$1" "$2" 2>/dev/null)"
+        bar_svc=${ref%% *} bar_path=${ref#* }
+        [[ $bar_svc == org.kde.kdialog* && $bar_path == /* ]] || bar_svc=""
+    fi
+}
+bar_say() { # bar_say TEXT [STEP]
+    echo "  $1"
+    bar_call setLabelText "$1"
+    [[ -n ${2:-} ]] && bar_call --set value "$2"
+}
+bar_close() { bar_call close; bar_svc=""; }
+trap 'bar_close' EXIT
+
 [[ -d "$share/airootfs" ]] || { tell error "This copy of $TITLE has nothing inside to add."; exit 1; }
 if [[ ! -x /usr/local/bin/ollie-first-setup ]]; then
     tell error "This is not Ollie OS. $TITLE adds $NAME to Ollie OS: run it there."
@@ -51,8 +83,13 @@ fi
 # Inside this app (an AppImage) only this user can read; root copies from a
 # copy outside it.
 tmp="$(mktemp -d)"
-trap 'rm -rf "${tmp:?}"' EXIT
-cp -a "$share/." "$tmp/" || { tell error "Could not unpack $TITLE (is the disk full?)."; exit 1; }
+trap 'bar_close; rm -rf "${tmp:?}"' EXIT
+total=$(find "$share/airootfs" \( -type f -o -type l \) | wc -l)
+steps=$((total + 5)) step=0
+bar_open "Adding $NAME to Ollie OS..." "$steps"
+bar_say "Unpacking it" 1
+cp -a "$share/." "$tmp/" || { bar_close; tell error "Could not unpack $TITLE (is the disk full?)."; exit 1; }
+step=1
 
 # Each file: already there and the same as this one (left alone, but a
 # program that cannot run is made runnable), missing (added), or old or
@@ -61,6 +98,7 @@ same=0 added=() replaced=() runnable=() units=() failed="" removed=()
 # Files that are not part of Ollie OS any more (share/ollie-apps/remove,
 # one path a line): taken out.
 if [[ -f "$tmp/remove" ]]; then
+    bar_say "Taking out what is not part of Ollie OS any more"
     while IFS= read -r gone; do
         [[ $gone == /* && $gone != *..* ]] || continue
         if [[ -e $gone || -L $gone ]]; then
@@ -68,8 +106,11 @@ if [[ -f "$tmp/remove" ]]; then
         fi
     done <"$tmp/remove"
 fi
+bar_say "Looking at what is already there"
 while IFS= read -r -d '' path; do
     rel="${path#"$tmp/airootfs/"}"
+    step=$((step + 1))
+    ((step % 25 == 0)) && bar_call --set value "$step"
     case "$rel" in
     etc/systemd/system/*.wants/*)
         units+=("${rel##*/}")
@@ -87,15 +128,23 @@ while IFS= read -r -d '' path; do
         fi
         continue
     fi
-    if [[ -e "/$rel" ]]; then replaced+=("/$rel"); else added+=("/$rel"); fi
+    if [[ -e "/$rel" ]]; then
+        replaced+=("/$rel")
+        bar_say "Updating /$rel" "$step"
+    else
+        added+=("/$rel")
+        bar_say "Adding /$rel" "$step"
+    fi
     sudo -n install -D -m "$mode" "$path" "/$rel" || failed+=" /$rel"
 done < <(find "$tmp/airootfs" \( -type f -o -type l \) -print0)
 if [[ -n $failed ]]; then
+    bar_close
     tell error "Could not add$failed to Ollie OS (is the disk full?)."
     exit 1
 fi
 # Its services: switched on (and those that were off, switched on now).
 turned_on=()
+bar_say "Switching on its services" $((total + 2))
 if ((${#units[@]})); then
     sudo -n systemctl daemon-reload 2>/dev/null
     for u in "${units[@]}"; do
@@ -103,14 +152,18 @@ if ((${#units[@]})); then
         sudo -n systemctl enable "$u" >/dev/null 2>&1 && turned_on+=("$u")
     done
 fi
+bar_say "Finishing (setting up what it added)" $((total + 3))
 [[ -f "$tmp/after-install" ]] && (cd "$tmp" && sudo -n bash ./after-install)
 # Its own checks that each part works (and fixes for what does not): lines
 # "OK what", "FIXED what", "LATER what" (done by the program that opens
 # next) or "PROBLEM what".
 checks=""
+bar_say "Checking that everything works (and fixing what does not)" $((total + 4))
 [[ -f "$tmp/check" ]] && checks="$(cd "$tmp" && sudo -n bash ./check 2>/dev/null)"
 # The apps menu learns about it.
+bar_say "Telling the apps menu" $((total + 5))
 command -v kbuildsycoca6 >/dev/null && kbuildsycoca6 >/dev/null 2>&1
+bar_close
 
 # --- The report ---------------------------------------------------------------------
 report="$tmp/report.txt"

@@ -445,6 +445,16 @@ build_latest_updater() {
 }
 build_latest_updater
 
+# Only Ollie AI (the newest: brains in its window, teamwork, Speed, model files
+# added at each start), with a window that says what it is doing; then it opens.
+build_ai_updater() {
+    local f files=(usr/local/bin/ollie-ai usr/local/bin/ollie-ai-setup usr/local/lib/ollie/ai.py usr/local/share/ollie/ai.qml
+        usr/share/applications/ollie-ai.desktop usr/share/kglobalaccel/ollie-ai.desktop etc/xdg/autostart/ollie-ai-folder.desktop)
+    for f in "$os"/profile/airootfs/usr/share/icons/hicolor/*/apps/ollie-ai.{png,svg}; do [[ -e $f ]] && files+=("${f#"$os/profile/airootfs/"}"); done
+    build_apps_updater Ollie-AI-Updater-x86_64.AppImage "Ollie AI Updater" "the newest Ollie AI" /usr/local/bin/ollie-ai "" "${files[@]}"
+}
+build_ai_updater
+
 # The Ollie OS recipe: what os/build.sh needs, from the committed tree.
 source_tarball() { # source_tarball OUT.tar.gz
     (cd "$os/.." && git archive --format=tar.gz -o "$1" HEAD go.mod cmd internal packaging LICENSE THIRD-PARTY-NOTICES.md os/build.sh os/build-from-arch-iso.sh os/build-drive.sh os/build-drive-files.sh os/drive-common.sh os/secureboot-iso.sh os/ollie-write os/art os/profile)
