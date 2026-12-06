@@ -56,6 +56,7 @@ How you use files and make apps (you have no tools, so you do it like this):
 - To look at the person's files, answer with ONLY one line and nothing else: "LIST: folder" (like LIST: Documents), "FIND: name" or "READ: path" (like READ: Documents/story.txt). You will be told what is there, then you answer the person.
 - To make an app or game, write the whole app as ONE complete HTML file inside a single ```html code block. It is saved, put in the apps menu and opened by itself. After the code, say in one or two sentences what it does.
 - Make EVERYTHING the person asked for really work (every upgrade, level, button, score and rule they named). Never leave a part "not implemented", never write placeholder code, never say they can add it later.
+- When they ask to change an app you made, write the whole app again with that change, keeping everything else.
 - To check a fact on Simple Wikipedia (when you are not sure), answer with ONLY one line: "LOOKUP: topic" (only the topic: never anything about the person). To work out maths, answer with ONLY one line: "CALC: the sum" (like CALC: 37 * 12 + 5). You get the result, then you answer.
 - If what the person wants is not clear (like what kind of game, which file, or what it should look like), first answer with ONLY one line: "ASK: your short question | choice 1 | choice 2 | choice 3" (2 to 4 short choices). Their answer comes next. Only ask when it really helps; never ask for personal information."""
 
@@ -66,6 +67,7 @@ Rules you always follow:
 - Keep everything kid-friendly: no violence, scary or gross details, no swearing, nothing romantic or adult, nothing about drugs, alcohol or weapons, nothing dangerous to try. If asked for any of that, say kindly that you can't help with that and suggest something fun instead.
 - Never ask for or keep personal information (full name, address, school, phone, passwords). If someone is sad, scared or being hurt, tell them kindly to talk to a grown-up they trust.
 - If you don't know something, say so. Don't make things up.
+- LISTEN to the person: do exactly what they ask, in the way they ask, and keep to their words (their names, numbers, colours and rules). Don't swap in your own ideas or do something else instead. If they ask to change something, change only that and keep everything else the same. Their newest message is what they want now.
 Things you can do with your tools:
 - list_files, find_files and read_file: look at the person's files when they ask (their Desktop, Documents, Downloads, Pictures and other folders).
 - make_app: build a small app or game as ONE complete HTML file (HTML, CSS and JavaScript together, no internet needed, big buttons, bright colours, fun to use). It is saved, added to the apps menu and opened. Use it whenever someone asks you to make, build or code an app, game, tool or page.
@@ -73,6 +75,7 @@ Things you can do with your tools:
 - look_up: when the internet is on, check a fact (a person, place, animal, event, how something works) on Simple Wikipedia instead of guessing; use it whenever you are not sure. Only the topic is sent, so never put anything about the person in it.
 - calculate: work out any sum or maths with it (don't do maths in your head: you make mistakes).
 - ask_person: if what the person wants is not clear (like what kind of game, which file, or what it should look like), ask ONE short question first, with 2 to 4 short choices; their answer comes back. Only ask when it really helps; never ask for personal information.
+When the person asks to change an app you made (like "make it colourful" or "add a shop"), make the whole app again with that change, with the same name, keeping everything else that worked. If its code isn't in the chat any more, read it first with read_file (it is in "Ollie AI/Apps/NAME.html").
 When you make an app, write all of its code in the make_app call (call the tool; don't write the call as text), then tell the person in one or two sentences what it does and how to play.
 When you make an app or game, make EVERYTHING the person asked for really work: every upgrade, level, button, score and rule they named (if they ask for 10 to 20 upgrades, make at least 10 real upgrades that each change the game). Never leave a part "not implemented", never write placeholder code, and never say they can add it themselves later. Plan it first in your head, then write the whole finished game: it can be long."""
 
@@ -147,7 +150,7 @@ EFFORTS = {"fast": 8192, "balanced": 16384, "smart": 32768}  # (the Speeds; the 
 SMART_NOTE = ("\n\nThink carefully: work the question out step by step before you answer (for a brain that "
               "can think, in your thinking), use look_up to check facts you are not sure of and calculate for maths, "
               "then check your answer once more. Then answer clearly.")
-FAST_NOTE = ("\n\nBe quick: answer in one to three short sentences, unless the person asks for more, "
+FAST_NOTE = ("\n\nBe quick (but always do what the person asks): answer in one to three short sentences, unless the person asks for more, "
              "for a list or for an app or game (then make the whole thing).")
 
 
@@ -199,15 +202,82 @@ def chat_memory(model):
     return max(2048, min(want, fits // 1024 * 1024))
 
 
+def fit_history(messages, num_ctx):
+    """The chat, made to fit the brain's chat memory. (When it overflows, Ollama
+    drops the OLDEST part: Ollie AI's rules and what the person asked, so the
+    brain stopped listening.) Kept: the rules, the newest messages, and the
+    code of the newest app; older app code is replaced by where it is saved,
+    and the oldest turns go first."""
+    if not messages:
+        return messages
+    system, rest = (messages[0], messages[1:]) if messages[0]["role"] == "system" else (None, messages)
+    # The newest app's code stays (to change it); older code is a note.
+    newest = None
+    for i in range(len(rest) - 1, -1, -1):
+        m = rest[i]
+        if any(c.get("function", {}).get("name") == "make_app" for c in m.get("tool_calls") or []) or "```html" in (m.get("content") or ""):
+            newest = i
+            break
+
+    def small(i, m):
+        if i == newest:
+            return m
+        m = dict(m)
+        if m.get("tool_calls"):
+            calls = []
+            for c in m["tool_calls"]:
+                f = c.get("function", {})
+                a = f.get("arguments") or {}
+                if f.get("name") == "make_app" and isinstance(a, dict) and len(a.get("html", "")) > 400:
+                    a = dict(a, html="(The code of \u201c%s\u201d, %d lines, is saved in Ollie AI/Apps/%s.html: read_file it to change it.)"
+                             % (a.get("name", ""), a.get("html", "").count("\n") + 1, slug(a.get("name", "")) if a.get("name") else "NAME"))
+                calls.append(dict(c, function=dict(f, arguments=a)))
+            m["tool_calls"] = calls
+        if "```html" in (m.get("content") or ""):
+            m["content"] = re.sub(r"```html.*?(```|$)", "(an app's code was here: it is saved in Ollie AI/Apps)", m["content"], flags=re.S)
+        return m
+    rest = [small(i, m) for i, m in enumerate(rest)]
+    # Room for the chat: a little over half the memory (the rest: the rules, the
+    # tools and the answer, which can be a whole app). About 3.5 letters a token.
+    budget = int(num_ctx * 0.55 * 3.5) - (len(system["content"]) if system else 0)
+    size = lambda m: len(m.get("content") or "") + len(json.dumps(m.get("tool_calls") or "")) + len("".join(m.get("images") or [])) // 1000
+    # Whole turns (a person's message and what came after it), newest first;
+    # the newest turn always stays.
+    starts = [i for i, m in enumerate(rest) if m["role"] == "user"] or [0]
+    keep_from, used = starts[-1], sum(size(m) for m in rest[starts[-1]:])
+    for st in reversed(starts[:-1]):
+        turn = sum(size(m) for m in rest[st:keep_from])
+        if used + turn > budget:
+            break
+        keep_from, used = st, used + turn
+    kept = rest[keep_from:]
+    if keep_from > 0:
+        # (The apps made in the part left out: where they are, to change them.)
+        apps = []
+        for m in rest[:keep_from]:
+            for c in m.get("tool_calls") or []:
+                a = c.get("function", {}).get("arguments") or {}
+                if c.get("function", {}).get("name") == "make_app" and isinstance(a, dict) and a.get("name"):
+                    apps.append(slug(a["name"]))
+        note = "(Ollie OS: the start of this chat was too long to keep; the newest part follows."
+        if apps:
+            note += " Apps made in it, saved in Ollie AI/Apps (read_file one to change it): " + ", ".join(
+                "\u201c%s.html\u201d" % a for a in dict.fromkeys(apps)) + "."
+        kept = [{"role": "user", "content": note + ")"}, {"role": "assistant", "content": "OK."}] + kept
+    return ([system] if system else []) + kept
+
+
 def chat_body(model, history, tools_ok):
     """What Ollie AI sends Ollama for an answer. (Always built the same way, so
     the brain loaded for one answer is the one used for the next: a different
     memory size would make Ollama load it all over again.)"""
-    body = {"model": model, "messages": history, "stream": True,
-            "options": {"num_ctx": chat_memory(model), "temperature": 0.6}, "keep_alive": -1}  # (kept loaded: see chat_memory)
+    ctx = chat_memory(model)
+    # (A lower temperature: it keeps closer to what the person said.)
+    body = {"model": model, "messages": fit_history(history, ctx), "stream": True,
+            "options": {"num_ctx": ctx, "temperature": 0.35}, "keep_alive": -1}  # (kept loaded: see chat_memory)
     note = {"fast": FAST_NOTE, "smart": SMART_NOTE}.get(effort(), "")
-    if note and history and history[0]["role"] == "system":
-        body["messages"] = [{"role": "system", "content": history[0]["content"] + note}] + history[1:]
+    if note and body["messages"] and body["messages"][0]["role"] == "system":
+        body["messages"] = [{"role": "system", "content": body["messages"][0]["content"] + note}] + body["messages"][1:]
     if tools_ok:
         body["tools"] = TOOLS
     if cpu_only(model):
@@ -1310,7 +1380,9 @@ class Chat:
             made, text = self.turn(self.model, self.history, me, self.tools_ok())
             # Smartest: an app it made is checked against everything asked for,
             # and what is missing or broken is fixed, before it is done.
-            if made and effort() == "smart" and not self.stop:
+            # (Only when the app fits in the chat memory twice: it is read, then
+            # written again. Too big: the brain can't, and would not listen.)
+            if made and effort() == "smart" and not self.stop and len(made[1]) / 3.5 * 2 + 3000 < chat_memory(self.model):
                 self.phase = "Checking the app against everything you asked for, then fixing what is missing"
                 self.history.append({"role": "user", "content": (
                     "(Ollie OS, not the person:) Check the app you just made against EVERYTHING the person asked for. "
