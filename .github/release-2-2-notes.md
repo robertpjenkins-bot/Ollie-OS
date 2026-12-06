@@ -5,7 +5,7 @@
 - Ask it anything, as much as you like: once it is downloaded it needs no internet, and nothing you type leaves the computer
 - It can look at your files, and **build apps and games and open them** (they go in the apps menu and the Ollie AI folder)
 - Kid-friendly rules, and every chat is saved in the **Ollie AI** folder (in Dolphin) for a grown-up to read
-- Three sizes, only the ones your computer has the memory for: **Small** (Phi-4-mini, 8 GB), **Medium** (Gemma 4, 12 GB) and **Large** (Qwen2.5-Coder 14B, 16 GB)
+- Three sizes, only the ones your computer has the memory for: **Small** (Phi-4-mini, 8 GB), **Medium** (Gemma 4 E4B, 12 GB) and **Large** (Qwen2.5-Coder 14B, 16 GB)
 - Say No and it is taken off the computer
 
 Also in 2.2:
