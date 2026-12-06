@@ -346,7 +346,9 @@ Window {
                     delegate: Rectangle {
                         id: drv
                         required property var modelData
-                        property bool sure: false
+                        property string sure: ""  // "copy" or "move": pressed once, asking
+                        // A drive formatted for brains already (ext4, AI-BRAINS): not erased again.
+                        readonly property bool brainsDrive: modelData.fs === "ext4" && modelData.label === "AI-BRAINS"
                         readonly property bool working: !!(win.st.usb || {}).busy
                         Layout.fillWidth: true
                         implicitHeight: urow.implicitHeight + 20
@@ -362,19 +364,34 @@ Window {
                                 text: "\ud83d\udcbe " + drv.modelData.label + "  \u00b7 " + (drv.modelData.free_gb !== null ? drv.modelData.free_gb + " GB free of " : "") + drv.modelData.size_gb + " GB"
                             }
                             Label {
-                                visible: drv.sure
-                                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: "#FFD36B"; font.pixelSize: 13
-                                text: "Move: each brain is copied onto the drive, checked, then deleted from this computer. Press Move again to go on."
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                                text: drv.brainsDrive ? "Formatted for brains already: new brains are added to it."
+                                    : "It is formatted for brains first (ext4: other Ollie OS computers can read it; Windows and Macs can't)."
+                            }
+                            Label {
+                                visible: drv.sure !== ""
+                                Layout.fillWidth: true; wrapMode: Text.WordWrap; color: "#FFD36B"; font.pixelSize: 14; font.bold: true
+                                text: (drv.brainsDrive ? "" : "\u26a0 This ERASES everything on " + drv.modelData.label + ". ")
+                                    + (drv.sure === "move" ? "Each brain is copied, checked, then deleted from this computer. " : "")
+                                    + "Press it again to go on."
                             }
                             Flow {
                                 Layout.fillWidth: true
                                 spacing: 8
-                                Button { text: "Copy brains here"; enabled: !drv.working; onClicked: { drv.sure = false; win.say("usb-copy " + drv.modelData.dev); } }
                                 Button {
-                                    text: drv.sure ? "Move (sure)" : "Move brains here"
+                                    text: drv.sure === "copy" ? (drv.brainsDrive ? "Copy (sure)" : "Erase and copy") : "Copy brains here"
                                     enabled: !drv.working
-                                    onClicked: { if (drv.sure) { drv.sure = false; win.say("usb-move " + drv.modelData.dev); } else drv.sure = true; }
+                                    onClicked: {
+                                        if (drv.sure === "copy" || drv.brainsDrive) { drv.sure = ""; win.say("usb-copy " + drv.modelData.dev); }
+                                        else drv.sure = "copy";
+                                    }
                                 }
+                                Button {
+                                    text: drv.sure === "move" ? (drv.brainsDrive ? "Move (sure)" : "Erase and move") : "Move brains here"
+                                    enabled: !drv.working
+                                    onClicked: { if (drv.sure === "move") { drv.sure = ""; win.say("usb-move " + drv.modelData.dev); } else drv.sure = "move"; }
+                                }
+                                Button { visible: drv.sure !== ""; text: "Cancel"; onClicked: drv.sure = "" }
                             }
                         }
                     }

@@ -242,6 +242,7 @@ def scan():
 
 # --- Brains on a USB drive --------------------------------------------------------
 USB_DIR = "Ollie AI Brains"  # the folder on a USB drive
+BRAINS_LABEL = "AI-BRAINS"  # a USB drive formatted for brains (ext4) is named this
 PART = 3900 * 1024 * 1024  # FAT32 cannot hold a file of 4 GB or more: bigger ones go in parts
 
 
@@ -582,8 +583,10 @@ class Chat:
 
     def copy_brains(self, dev, move):
         """Every brain onto a USB drive's "Ollie AI Brains" folder (each one's
-        weights as a .gguf file, in parts on FAT32, and its Modelfile); with
-        MOVE, then deleted from this computer (only those copied whole)."""
+        weights as a .gguf file and its Modelfile); with MOVE, then deleted
+        from this computer (only those copied whole). The drive is formatted
+        first (ext4, named AI-BRAINS: it erases it; the window asked), unless
+        it is already a drive formatted for brains."""
         def say(text, pct=None, done=False, error=False):
             self.usb = {"text": text, "pct": pct, "done": done, "error": error, "busy": not (done or error)}
             self.write()
@@ -591,8 +594,25 @@ class Chat:
             drive = next((d for d in usb_drives() if d["dev"] == dev), None)
             if not drive:
                 return say("That USB drive is not there any more.", error=True)
+            if not (drive["fs"] == "ext4" and drive["label"] == BRAINS_LABEL):
+                say("Formatting the USB drive %s (erasing it)" % drive["label"])
+                if drive["mount"]:
+                    subprocess.run(["udisksctl", "unmount", "--no-user-interaction", "-b", dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                    if any(d["dev"] == dev and d["mount"] for d in usb_drives()):
+                        subprocess.run(["sudo", "-n", "umount", dev], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                    if any(d["dev"] == dev and d["mount"] for d in usb_drives()):
+                        return say("The USB drive is in use (a file on it is open?). Close it and try again. Nothing was erased.", error=True)
+                r = subprocess.run(["sudo", "-n", "mkfs.ext4", "-F", "-q", "-L", BRAINS_LABEL, dev], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=1800)
+                if r.returncode:
+                    return say("The USB drive could not be formatted: %s" % (r.stderr.strip().splitlines() or ["unknown"])[-1], error=True)
+                subprocess.run(["sudo", "-n", "udevadm", "settle"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                drive = next((d for d in usb_drives() if d["dev"] == dev), dict(drive, fs="ext4", label=BRAINS_LABEL, mount=""))
+                drive["mount"] = ""
             say("Opening the USB drive " + drive["label"])
             mp = drive["mount"] or mount_drive(dev)
+            if mp and not os.access(mp, os.W_OK):
+                # (A fresh ext4 drive's top folder is root's: made the person's.)
+                subprocess.run(["sudo", "-n", "chown", "%d:%d" % (os.getuid(), os.getgid()), mp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if not mp:
                 return say("The USB drive " + drive["label"] + " could not be opened.", error=True)
             say("Looking at the brains")
@@ -684,6 +704,8 @@ class Chat:
             say(("Moved %d brains (%.1f GB) to %s: %.1f GB freed on this computer. To use one again, put the drive in and press Add."
                  if move else "Copied %d brains (%.1f GB) to %s. Put the drive in any Ollie OS computer and press Add to use them there.")
                 % ((len(plan), gb, drive["label"], gone / 1e9) if move else (len(plan), gb, drive["label"])), done=True)
+        except PermissionError as e:
+            say("Ollie AI was not allowed to write on the USB drive (error 13: %s). Press Copy again: the drive is formatted for brains first. Nothing was deleted." % e.filename, error=True)
         except Exception as e:
             say("Something went wrong: %s. Nothing was deleted." % e, error=True)
 
