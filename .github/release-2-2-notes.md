@@ -12,4 +12,4 @@ Also in 2.2:
 - **Recovery Mode in the start menu**, next to Shut Down. It puts a newer Ollie OS on that starts like new, keeping just your files, apps and Firefox's saved passwords and logins
 - **The first start** asks your language, Full Ollie OS or Data Saver (smaller: no Steam, Windows games or extra games and apps), and Ollie AI
 
-**Downloads:** the installer for your computer (Windows, Mac, or Linux and Steam Deck) makes a USB drive with Ollie OS. The **Latest Updater** brings an Ollie OS that is already installed up to date. The ISO is Ollie OS itself.
+**Downloads:** the installer for your computer (Windows, Mac, or Linux and Steam Deck) makes a USB drive with Ollie OS. The **Latest Updater** brings an Ollie OS that is already installed up to date. (The installers download Ollie OS itself.)
