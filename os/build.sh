@@ -301,6 +301,15 @@ cp /etc/pacman.conf "$profile/pacman.conf"
 # the ISO (the rest is over 300 MB). Later patterns win in pacman.
 sed -i '/^\[options\]/a NoExtract = usr/share/icons/Bibata-* !usr/share/icons/Bibata-Modern-Ice/*' \
     "$profile/pacman.conf" "$profile/airootfs/etc/pacman.conf"
+# Translations only for the languages Ollie OS offers (ollie-language: English,
+# Spanish, French, German, Portuguese, Italian, Dutch, Polish, Swedish,
+# Japanese, Chinese), English help pages, no package documentation: keeps the
+# ISO under GitHub's 2 GB for one release file.
+keep_langs="en en_US en_GB es fr de pt pt_BR it nl pl sv ja zh_CN"
+noextract="usr/share/locale/* !usr/share/locale/locale.alias usr/share/help/* !usr/share/help/C/* usr/share/doc/*"
+for l in $keep_langs; do noextract+=" !usr/share/locale/$l/* !usr/share/help/$l/*"; done
+sed -i "/^NoExtract = usr\/share\/icons/a NoExtract = $noextract" "$profile/pacman.conf" "$profile/airootfs/etc/pacman.conf"
+grep -n '^NoExtract' "$profile/pacman.conf"
 cat >>"$profile/pacman.conf" <<EOF
 
 [ollie-local]

@@ -62,7 +62,8 @@ mkdir -p /etc/ollie && printf 'SIZE=%s\nMODEL=%s\n' "$size" "$model" >"$CONF"
 chmod 0644 "$CONF"
 
 say "0 Getting Ollama, the program that runs Ollie AI"
-pacman -Q ollama >/dev/null 2>&1 || pacman -S --needed --noconfirm ollama >/dev/null 2>&1 ||
+# (Not on the ISO, to keep it small: downloaded now, with fresh package lists.)
+pacman -Q ollama >/dev/null 2>&1 || pacman -Sy --needed --noconfirm archlinux-keyring ollama >/dev/null 2>&1 ||
     { say "ERROR Ollama could not be installed. Is the internet connected? Open Ollie AI to try again."; exit 1; }
 # With the graphics chip, when there is a version of Ollama for it (much
 # quicker answers); without, the processor does it.
