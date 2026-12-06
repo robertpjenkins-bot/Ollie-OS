@@ -15,6 +15,8 @@
 // onto a USB drive; moving frees the space here) | usb-ok | answer "TEXT"
 // (the person's answer to a question Ollie AI asked: st.question {text, choices}).
 // While busy, st.doing says what it is doing (since st.doing_since, in ms).
+// Pictures: pick-picture (a file picker) | attach "PATH" (dropped on the
+// window) | unattach N; st.attached: their names (sent with the next question).
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -93,6 +95,17 @@ Window {
     Rectangle {
         anchors.fill: parent
         color: win.panel
+        // A picture dragged onto Ollie AI: for the next question.
+        DropArea {
+            anchors.fill: parent
+            onDropped: drop => {
+                for (let i = 0; i < drop.urls.length; i++) {
+                    const u = drop.urls[i].toString();
+                    if (u.indexOf("file://") === 0)
+                        win.say("attach " + JSON.stringify(decodeURIComponent(u.substring(7))));
+                }
+            }
+        }
         radius: 0
         border.color: "#26346B"
 
@@ -463,6 +476,19 @@ Window {
                         text: modelData.who || ""
                         color: win.dim; font.pixelSize: 12; font.bold: true
                     }
+                    Repeater {
+                        model: modelData.images || []
+                        delegate: Image {
+                            required property var modelData
+                            x: parent.width - width
+                            source: "file://" + modelData
+                            sourceSize.width: 400
+                            width: Math.min(220, list.width * 0.6)
+                            height: implicitHeight > 0 ? width * implicitHeight / implicitWidth : 0
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+                    }
                     Rectangle {
                         readonly property bool mine: modelData.role === "user"
                         x: mine ? parent.width - width : 0
@@ -521,11 +547,38 @@ Window {
                 }
             }
 
+            // --- Pictures for the next question ---
+            Flow {
+                visible: win.st.status === "ready" && !win.showBrains && (win.st.attached || []).length > 0
+                Layout.fillWidth: true
+                spacing: 6
+                Repeater {
+                    model: win.st.attached || []
+                    delegate: Button {
+                        required property var modelData
+                        required property int index
+                        text: "\ud83d\uddbc " + modelData + "  \u2715"
+                        flat: true
+                        onClicked: win.say("unattach " + index)
+                        contentItem: Label { text: parent.text; color: win.ink; font.pixelSize: 13 }
+                        background: Rectangle { radius: 8; color: win.bubble }
+                    }
+                }
+            }
+
             // --- Typing ---
             RowLayout {
                 visible: win.st.status === "ready" && !win.showBrains
                 Layout.fillWidth: true
                 spacing: 8
+                ToolButton {
+                    text: "\ud83d\udcce"
+                    font.pixelSize: 20
+                    enabled: !win.st.question
+                    onClicked: win.say("pick-picture")
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Add a picture (or drag one onto Ollie AI)"
+                }
                 ScrollView {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 100
@@ -533,7 +586,8 @@ Window {
                     Layout.preferredHeight: Math.min(140, Math.max(46, input.implicitHeight))
                     TextArea {
                         id: input
-                        placeholderText: win.st.question ? "Type your answer\u2026" : win.st.busy ? "Ollie AI is working\u2026" : "Ask Ollie AI\u2026"
+                        placeholderText: win.st.question ? "Type your answer\u2026" : win.st.busy ? "Ollie AI is working\u2026"
+                            : (win.st.attached || []).length ? "Ask about the picture\u2026" : "Ask Ollie AI\u2026"
                         wrapMode: TextEdit.Wrap
                         font.pixelSize: 16
                         focus: true

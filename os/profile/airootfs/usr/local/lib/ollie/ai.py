@@ -17,6 +17,7 @@ and opened in Firefox) and open them. It is told to be kind and kid-friendly,
 the words of the Typing Scanner's list are hidden in what it says, and every
 chat is saved in Ollie AI/Chats, where a grown-up can read it.
 """
+import base64
 import codecs
 import http.client
 import json
@@ -318,6 +319,33 @@ def text_tool_calls(content):
         if name in {t["function"]["name"] for t in TOOLS}:
             calls.append({"function": {"name": name, "arguments": args if isinstance(args, dict) else {}}})
     return calls
+
+
+# --- Pictures --------------------------------------------------------------------
+PICTURE = re.compile(r"\.(png|jpe?g|webp|gif|bmp)$", re.I)
+
+
+def sees(model):
+    """Can this brain look at pictures? (Ollama says "vision".)"""
+    return "vision" in (caps_of(model) or [])
+
+
+def picture_b64(path):
+    with open(path, "rb") as f:
+        return base64.b64encode(f.read()).decode()
+
+
+def describe_pictures(model, paths, question):
+    """A brain that can see describes the pictures (for one that can't)."""
+    body = {"model": model, "stream": False, "keep_alive": "10m", "options": {"num_ctx": 4096, "temperature": 0.2},
+            "messages": [{"role": "user", "images": [picture_b64(p) for p in paths],
+                          "content": "Describe these pictures in detail for someone who can't see them: what is in them, where, the "
+                                     "colours, and every word or number written in them. The person's question about them: " + question}]}
+    if "thinking" in (caps_of(model) or []):
+        body["think"] = False
+    req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=900) as r:
+        return (json.load(r).get("message") or {}).get("content", "").strip()
 
 
 class BrainStopped(Exception):
@@ -786,6 +814,7 @@ class Chat:
         self.usb = {}
         self.doing, self.doing_since = "", 0   # what it is doing now (shown with how long), while busy
         self.question = None                    # a question it asks the person: {text, choices}
+        self.attached = []                      # pictures to send with the next question (paths)
         self.answered, self.reply = threading.Event(), ""
         self.started = time.strftime("%Y-%m-%d %H-%M")
         self.refresh_status()
@@ -1044,7 +1073,7 @@ class Chat:
         if not hasattr(self, "mem"):
             self.refresh_status()
         with self.lock:
-            st = {"status": self.status, "note": self.note, "busy": self.busy, "doing": self.doing, "doing_since": self.doing_since, "question": self.question, "model": getattr(self, "model", ""),
+            st = {"status": self.status, "note": self.note, "busy": self.busy, "doing": self.doing, "doing_since": self.doing_since, "question": self.question, "attached": [os.path.basename(p) for p in self.attached], "model": getattr(self, "model", ""),
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
                   "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {}),
                   "team": self.teammate()[0], "others": getattr(self, "others", []), "found": getattr(self, "found", []),
@@ -1079,11 +1108,56 @@ class Chat:
             self.write()
             return
         with self.lock:
-            self.messages.append({"role": "user", "text": text})
-            self.history.append({"role": "user", "content": text})
+            pics, self.attached = self.attached, []
+            self.messages.append({"role": "user", "text": text, **({"images": pics} if pics else {})})
+            self.history.append({"role": "user", "content": text, **({"pictures": pics} if pics else {})})
             self.busy, self.stop = True, False
         self.write()
         threading.Thread(target=self.answer, daemon=True).start()
+
+    def attach(self, path):
+        """A picture for the next question (from the picker, or dropped on the window)."""
+        path = os.path.realpath(path)
+        if os.path.isfile(path) and PICTURE.search(path) and os.path.getsize(path) < 25_000_000 and path not in self.attached:
+            self.attached = (self.attached + [path])[-4:]
+            self.write()
+
+    def pick_picture(self):
+        r = subprocess.run(["kdialog", "--title", "A picture for Ollie AI", "--getopenfilename", os.path.join(HOME, "Pictures") if os.path.isdir(os.path.join(HOME, "Pictures")) else HOME,
+                            "Pictures (*.png *.jpg *.jpeg *.webp *.gif *.bmp)"], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip():
+            self.attach(r.stdout.strip())
+
+    def look_at_pictures(self):
+        """The question's pictures, ready for the brain: sent as they are to a
+        brain that can see; else a brain that can see describes them, in words."""
+        q = self.history[-1]
+        pics = [p for p in q.pop("pictures", []) if os.path.isfile(p)]
+        if not pics:
+            return
+        if sees(self.model):
+            self.do("Looking at your picture")
+            q["images"] = [picture_b64(p) for p in pics]
+            return
+        names = ollama_names() or []
+        seer = next((m for m in CANDIDATES["medium"] + [re.sub(r":latest$", "", n) for n in names]
+                     if any(n == m or n == m + ":latest" for n in names) and sees(m)), "")
+        if not seer:
+            q["content"] += ("\n\n(Ollie OS: the person shared %d picture(s), but this brain can't see pictures and no brain that can "
+                             "is downloaded. Tell them kindly, and that Medium (Gemma 4) can see pictures: download it in Brains.)" % len(pics))
+            return
+        self.do("Looking at your picture with %s (%s can't see pictures)" % (seer, self.size.capitalize() if self.size in SIZES else self.model))
+        try:
+            what = describe_pictures(seer, pics, q["content"])
+        except Exception as e:
+            what = "(could not look at it: %s)" % e
+        q["content"] += "\n\n(Ollie OS: the person shared %d picture(s). Another brain looked at them; what they show:)\n%s" % (len(pics), what)
+
+    def forget_pictures(self):
+        """After the answer: the pictures leave the chat's memory (answers stay quick)."""
+        for m in self.history:
+            if m.pop("images", None):
+                m["content"] += "\n(The picture was shown above.)"
 
     def do(self, what):
         """What Ollie AI is doing now (the window shows it, with the seconds since)."""
@@ -1112,6 +1186,7 @@ class Chat:
 
     def answer(self):
         try:
+            self.look_at_pictures()
             question = self.history[-1]["content"]
             # Teamwork: the teammate brain checks the answer and makes it better.
             # (With a teammate, each answer says which brain wrote it.)
@@ -1119,6 +1194,20 @@ class Chat:
             tsize, tmodel = self.teammate() if effort() != "fast" else ("", "")
             me = (self.model if self.size not in SIZES else self.size.capitalize()) if tmodel else ""
             made, text = self.turn(self.model, self.history, me, self.tools_ok())
+            # Smartest: an app it made is checked against everything asked for,
+            # and what is missing or broken is fixed, before it is done.
+            if made and effort() == "smart" and not self.stop:
+                self.phase = "Checking the app against everything you asked for, then fixing what is missing"
+                self.history.append({"role": "user", "content": (
+                    "(Ollie OS, not the person:) Check the app you just made against EVERYTHING the person asked for. "
+                    "First list, in one short line each, what is missing or doesn't work (bugs, features asked for, things that "
+                    "can't be reached). Then make the complete fixed version of the whole app, with the same name%s. If it is "
+                    "already complete and works, just say so in one sentence.") % (" (make_app)" if self.tools_ok() else " (one ```html block)")})
+                try:
+                    made2, text2 = self.turn(self.model, self.history, me, self.tools_ok())
+                finally:
+                    self.phase = ""
+                made, text = made2 or made, text2 or text
             if tmodel and not self.stop and (text or made):
                 ask = "The person asked:\n%s\n\nYour teammate (Ollie AI's %s brain) answered:\n%s" % (question, me, text)
                 if made:
@@ -1132,6 +1221,7 @@ class Chat:
         except Exception as e:
             with self.lock:
                 self.messages.append({"role": "assistant", "text": str(e) if isinstance(e, BrainStopped) else "Oops, something went wrong: %s" % e})
+        self.forget_pictures()
         with self.lock:
             self.busy, self.doing, self.question = False, "", None
             # (Empty answers are not shown.)
@@ -1246,7 +1336,10 @@ class Chat:
                 shown["text"] = ("*Reading your question\u2026*" if ready else "*Loading the brain into memory (once; it can take a minute)\u2026*")
         need = next((SIZES[k][2] + 1.5 for k in SIZES if model in CANDIDATES[k]), 0)  # (the brain, and its chat memory)
         free = free_gb()
-        self.do(("Reading" if ready else "Loading %s into the computer's memory (RAM: %s%.1f GB free), then reading" % (who_name, "needs about %.0f GB, " % need if need else "", free))
+        if getattr(self, "phase", ""):
+            self.do(self.phase)
+        else:
+            self.do(("Reading" if ready else "Loading %s into the computer's memory (RAM: %s%.1f GB free), then reading" % (who_name, "needs about %.0f GB, " % need if need else "", free))
                 + (" your question" if model == self.model else " the answer")
                 + (". Not enough RAM is free: close other apps (like Firefox) or use a smaller brain. (Space on a drive or USB drive doesn't help: a brain runs in RAM.)"
                    if not ready and need and free < need else "")
@@ -1394,6 +1487,13 @@ def main():
             chat.new()
         elif cmd == "stop":
             chat.stop = True
+        elif cmd == "pick-picture":
+            threading.Thread(target=chat.pick_picture, daemon=True).start()
+        elif cmd == "attach":
+            chat.attach(json.loads(rest) if rest.startswith('"') else rest)
+        elif cmd == "unattach" and rest.isdigit():
+            chat.attached = [p for i, p in enumerate(chat.attached) if i != int(rest)]
+            chat.write()
         elif cmd == "answer" and chat.question is not None:
             # The person's answer to Ollie AI's question (typed, or a choice pressed).
             chat.reply = (json.loads(rest) if rest.startswith('"') else rest).strip()[:500]
