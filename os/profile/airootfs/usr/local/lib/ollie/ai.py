@@ -41,9 +41,10 @@ RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 STATE = os.path.join(RUN, "ollie-ai-state.json")
 QML = "/usr/local/share/ollie/ai.qml"
 WORDS = "/usr/local/share/ollie/scanner-words.txt"
-SIZES = {"small": ("phi4-mini", 8, 2.5), "medium": ("gemma4:e4b", 12, 5), "large": ("qwen2.5-coder:14b", 16, 9)}
+SIZES = {"small": ("phi4-mini", 8, 2.5), "medium": ("gemma4:e4b", 12, 5), "large": ("qwen2.5-coder:14b", 16, 9),
+         "genius": ("qwen3:14b", 16, 9.3)}  # (thinks before it answers, on Smartest)
 # Each brain's models (the first the model library has is downloaded).
-CANDIDATES = {"small": ["phi4-mini"], "medium": ["gemma4:e4b", "gemma3n:e4b"], "large": ["qwen2.5-coder:14b"]}
+CANDIDATES = {"small": ["phi4-mini"], "medium": ["gemma4:e4b", "gemma3n:e4b"], "large": ["qwen2.5-coder:14b"], "genius": ["qwen3:14b"]}
 GETTING = "/run/ollie-ai-download-size"
 # Models Ollama cannot give tools to: they ask for files with a line of text
 # (LIST: / FIND: / READ:), and an app they write in an ```html block is made
@@ -55,6 +56,7 @@ How you use files and make apps (you have no tools, so you do it like this):
 - To look at the person's files, answer with ONLY one line and nothing else: "LIST: folder" (like LIST: Documents), "FIND: name" or "READ: path" (like READ: Documents/story.txt). You will be told what is there, then you answer the person.
 - To make an app or game, write the whole app as ONE complete HTML file inside a single ```html code block. It is saved, put in the apps menu and opened by itself. After the code, say in one or two sentences what it does.
 - Make EVERYTHING the person asked for really work (every upgrade, level, button, score and rule they named). Never leave a part "not implemented", never write placeholder code, never say they can add it later.
+- To check a fact on Simple Wikipedia (when you are not sure), answer with ONLY one line: "LOOKUP: topic" (only the topic: never anything about the person). To work out maths, answer with ONLY one line: "CALC: the sum" (like CALC: 37 * 12 + 5). You get the result, then you answer.
 - If what the person wants is not clear (like what kind of game, which file, or what it should look like), first answer with ONLY one line: "ASK: your short question | choice 1 | choice 2 | choice 3" (2 to 4 short choices). Their answer comes next. Only ask when it really helps; never ask for personal information."""
 
 SYSTEM = """You are Ollie AI, the helper built into Ollie OS, a computer system for kids made by a kid.
@@ -68,6 +70,8 @@ Things you can do with your tools:
 - list_files, find_files and read_file: look at the person's files when they ask (their Desktop, Documents, Downloads, Pictures and other folders).
 - make_app: build a small app or game as ONE complete HTML file (HTML, CSS and JavaScript together, no internet needed, big buttons, bright colours, fun to use). It is saved, added to the apps menu and opened. Use it whenever someone asks you to make, build or code an app, game, tool or page.
 - open_app: open an app you made before. list_apps: see them.
+- look_up: when the internet is on, check a fact (a person, place, animal, event, how something works) on Simple Wikipedia instead of guessing; use it whenever you are not sure. Only the topic is sent, so never put anything about the person in it.
+- calculate: work out any sum or maths with it (don't do maths in your head: you make mistakes).
 - ask_person: if what the person wants is not clear (like what kind of game, which file, or what it should look like), ask ONE short question first, with 2 to 4 short choices; their answer comes back. Only ask when it really helps; never ask for personal information.
 When you make an app, write all of its code in the make_app call (call the tool; don't write the call as text), then tell the person in one or two sentences what it does and how to play.
 When you make an app or game, make EVERYTHING the person asked for really work: every upgrade, level, button, score and rule they named (if they ask for 10 to 20 upgrades, make at least 10 real upgrades that each change the game). Never leave a part "not implemented", never write placeholder code, and never say they can add it themselves later. Plan it first in your head, then write the whole finished game: it can be long."""
@@ -85,6 +89,10 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
     {"type": "function", "function": {"name": "list_apps", "description": "List the apps made before.",
         "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "look_up", "description": "Look a topic up on Simple Wikipedia (needs the internet): its summary. Only the topic is sent.",
+        "parameters": {"type": "object", "properties": {"topic": {"type": "string", "description": "Like 'Blue whale' or 'Volcano'."}}, "required": ["topic"]}}},
+    {"type": "function", "function": {"name": "calculate", "description": "Work out a sum exactly: + - * / ** % // ( ), and sqrt, pi, round, abs, min, max.",
+        "parameters": {"type": "object", "properties": {"sum": {"type": "string", "description": "Like '37 * 12 + 5' or 'sqrt(144)'."}}, "required": ["sum"]}}},
     {"type": "function", "function": {"name": "ask_person", "description": "Ask the person one short question when what they want is not clear, with 2 to 4 short choices. Returns their answer.",
         "parameters": {"type": "object", "properties": {"question": {"type": "string"}, "choices": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 short choices, like ['Space', 'Jungle', 'Under the sea']."}},
                        "required": ["question"]}}},
@@ -136,6 +144,9 @@ def tools_ok_for(model):
 #   smart     the model thinks it over first (if it can), the biggest memory
 EFFORT_FILE = os.path.join(HOME, ".config/ollie/ai-effort")
 EFFORTS = {"fast": 8192, "balanced": 16384, "smart": 32768}  # (the Speeds; the chat memory is chat_memory's, the same for all)
+SMART_NOTE = ("\n\nThink carefully: work the question out step by step before you answer (for a brain that "
+              "can think, in your thinking), use look_up to check facts you are not sure of and calculate for maths, "
+              "then check your answer once more. Then answer clearly.")
 FAST_NOTE = ("\n\nBe quick: answer in one to three short sentences, unless the person asks for more, "
              "for a list or for an app or game (then make the whole thing).")
 
@@ -194,8 +205,9 @@ def chat_body(model, history, tools_ok):
     memory size would make Ollama load it all over again.)"""
     body = {"model": model, "messages": history, "stream": True,
             "options": {"num_ctx": chat_memory(model), "temperature": 0.6}, "keep_alive": -1}  # (kept loaded: see chat_memory)
-    if effort() == "fast" and history and history[0]["role"] == "system":
-        body["messages"] = [{"role": "system", "content": history[0]["content"] + FAST_NOTE}] + history[1:]
+    note = {"fast": FAST_NOTE, "smart": SMART_NOTE}.get(effort(), "")
+    if note and history and history[0]["role"] == "system":
+        body["messages"] = [{"role": "system", "content": history[0]["content"] + note}] + history[1:]
     if tools_ok:
         body["tools"] = TOOLS
     if cpu_only(model):
@@ -730,8 +742,68 @@ def save_app(name, html):
     return path
 
 
+def look_up(topic):
+    """A topic's summary from Simple Wikipedia (else English Wikipedia). Only
+    the topic goes to the internet."""
+    import urllib.parse
+    topic = (topic or "").strip()[:120]
+    if not topic:
+        return "Look up what? (Give a topic.)"
+    ua = {"User-Agent": "OllieAI/2.2 (Ollie OS, a kids' computer system)"}
+    for host in ("simple.wikipedia.org", "en.wikipedia.org"):
+        try:
+            q = urllib.parse.urlencode({"action": "query", "list": "search", "srsearch": topic, "srlimit": 1, "format": "json"})
+            with urllib.request.urlopen(urllib.request.Request("https://%s/w/api.php?%s" % (host, q), headers=ua), timeout=10) as r:
+                hits = json.load(r).get("query", {}).get("search", [])
+            if not hits:
+                continue
+            title = hits[0]["title"]
+            q = urllib.parse.urlencode({"action": "query", "prop": "extracts", "exintro": 1, "explaintext": 1, "redirects": 1,
+                                        "titles": title, "format": "json"})
+            with urllib.request.urlopen(urllib.request.Request("https://%s/w/api.php?%s" % (host, q), headers=ua), timeout=10) as r:
+                pages = json.load(r).get("query", {}).get("pages", {})
+            text = next(iter(pages.values()), {}).get("extract", "").strip()
+            if text:
+                return "%s (from %s):\n%s" % (title, host, text[:3500])
+        except Exception:
+            continue
+    return "Could not look it up (is the internet off?). Answer from what you know, and say you could not check it."
+
+
+def calculate(expr):
+    """A sum worked out exactly (only numbers, + - * / ** % // and a few maths words: nothing else runs)."""
+    import ast
+    import math
+    expr = (expr or "").replace("×", "*").replace("÷", "/").replace("^", "**").strip()[:200]
+    names = {"sqrt": math.sqrt, "pi": math.pi, "e": math.e, "round": round, "abs": abs, "min": min, "max": max,
+             "sin": math.sin, "cos": math.cos, "tan": math.tan, "log": math.log, "floor": math.floor, "ceil": math.ceil}
+    ops = (ast.Expression, ast.BinOp, ast.UnaryOp, ast.Constant, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.Pow, ast.Mod,
+           ast.FloorDiv, ast.USub, ast.UAdd, ast.Call, ast.Name, ast.Load, ast.Tuple)
+    try:
+        tree = ast.parse(expr, mode="eval")
+        for n in ast.walk(tree):
+            if not isinstance(n, ops) or (isinstance(n, ast.Name) and n.id not in names) or \
+                    (isinstance(n, ast.Constant) and not isinstance(n.value, (int, float))):
+                return "Only numbers and maths can be worked out."
+        for n in ast.walk(tree):
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Pow) and isinstance(n.right, ast.Constant) and abs(n.right.value) > 1000:
+                return "That power is too big."
+        v = eval(compile(tree, "<sum>", "eval"), {"__builtins__": {}}, names)
+        if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
+            v = int(v)
+        return "%s = %s" % (expr, v)
+    except ZeroDivisionError:
+        return "You can't divide by zero."
+    except Exception as e:
+        return "Could not work it out: %s" % e
+
+
 def run_tool(name, args):
     try:
+        if name == "look_up":
+            return look_up(args.get("topic", ""))
+        if name == "calculate":
+            return calculate(str(args.get("sum", args.get("expression", ""))))
         if name == "list_files":
             p = inside_home(args.get("folder", ""))
             if not p or not os.path.isdir(p):
@@ -796,8 +868,9 @@ def make_folder():
                     "       them at each start and each time it opens, and adds them to its\n"
                     "       Brains list by itself\n\n"
                     "Its brains (AI models) are in /var/lib/ollama; its Brains list can copy or move\n"
-                    "them to a USB drive. It runs on this computer:\n"
-                    "nothing you type is sent to the internet.\n")
+                    "them to a USB drive. It runs on this computer: what you type is not sent to the\n"
+                    "internet. (To check a fact it can look a topic up on Simple Wikipedia: only the\n"
+                    "topic is sent, like \u201cblue whale\u201d.)\n")
 
 
 # --- Downloading the model (root) -----------------------------------------------
@@ -1303,14 +1376,17 @@ class Chat:
                         break
                     history.append({"role": "user", "content": reply})
                     continue
-                m = re.fullmatch(r"\s*(LIST|FIND|READ):\s*(.*?)\s*", content)
+                m = re.fullmatch(r"\s*(LIST|FIND|READ|LOOKUP|CALC):\s*(.*?)\s*", content)
                 if m:
                     kind, what = m.group(1), m.group(2)
                     name, args = {"LIST": ("list_files", {"folder": what}), "FIND": ("find_files", {"name": what}),
-                                  "READ": ("read_file", {"path": what})}[kind]
+                                  "READ": ("read_file", {"path": what}), "LOOKUP": ("look_up", {"topic": what}),
+                                  "CALC": ("calculate", {"sum": what})}[kind]
+                    self.do({"LOOKUP": "Looking up \u201c%s\u201d on Wikipedia" % what, "CALC": "Working out %s" % what}.get(kind, "Looking at your files"))
                     result = run_tool(name, args)
                     with self.lock:
-                        shown["text"] = "_" + {"LIST": "Looked in %s", "FIND": "Looked for \u201c%s\u201d", "READ": "Read %s"}[kind] % (what or "the home folder") + "_"
+                        shown["text"] = "_" + {"LIST": "Looked in %s", "FIND": "Looked for \u201c%s\u201d", "READ": "Read %s",
+                                               "LOOKUP": "Looked up \u201c%s\u201d", "CALC": "Worked out %s"}[kind] % (what or "the home folder") + "_"
                     history.append({"role": "user", "content": "(Ollie OS: here is what %s %s gave. Now answer the person.)\n%s" % (kind, what, result)})
                     self.write()
                     continue
@@ -1327,7 +1403,9 @@ class Chat:
                         args = {}
                 self.do({"make_app": "Saving and opening the app \u201c%s\u201d" % slug(args.get("name", "")), "open_app": "Opening an app",
                          "read_file": "Reading %s" % args.get("path", ""), "list_files": "Looking in %s" % (args.get("folder") or "your home folder"),
-                         "find_files": "Looking for \u201c%s\u201d" % args.get("name", ""), "list_apps": "Looking at the apps"}.get(fn.get("name"), "Working"))
+                         "find_files": "Looking for \u201c%s\u201d" % args.get("name", ""), "list_apps": "Looking at the apps",
+                         "look_up": "Looking up \u201c%s\u201d on Wikipedia" % args.get("topic", ""),
+                         "calculate": "Working out %s" % args.get("sum", "")}.get(fn.get("name"), "Working"))
                 if fn.get("name") == "ask_person":
                     with self.lock:
                         if not shown["text"].strip():
@@ -1342,7 +1420,8 @@ class Chat:
                 with self.lock:
                     note = {"make_app": "Made the app \u201c%s\u201d" % slug(args.get("name", "")), "open_app": "Opened an app",
                             "read_file": "Read %s" % args.get("path", ""), "list_files": "Looked in %s" % (args.get("folder") or "the home folder"),
-                            "find_files": "Looked for \u201c%s\u201d" % args.get("name", ""), "list_apps": "Looked at the apps"}.get(fn.get("name"), "")
+                            "find_files": "Looked for \u201c%s\u201d" % args.get("name", ""), "list_apps": "Looked at the apps",
+                            "look_up": "Looked up \u201c%s\u201d" % args.get("topic", ""), "calculate": "Worked out %s" % args.get("sum", "")}.get(fn.get("name"), "")
                     if note:
                         shown["text"] = (shown["text"] + "\n\n" if shown["text"] else "") + "_" + note + "_"
                 history.append({"role": "tool", "content": result})
@@ -1456,7 +1535,7 @@ class Chat:
                     self.do("Thinking it over")
                 if msg.get("content"):
                     content += msg["content"]
-                    if re.match(r"\s*(ASK|LIST|FIND|READ):", content):
+                    if re.match(r"\s*(ASK|LIST|FIND|READ|LOOKUP|CALC):", content):
                         continue  # (a question or a look at files: not shown as it is written)
                     if TOOLISH.match(content):
                         # A tool call written as text (often a whole app): not shown

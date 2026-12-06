@@ -218,7 +218,7 @@ Window {
                         : "Ollie AI's brains. You can download more and switch between them (this computer has " + win.st.mem + " GB of memory). The quickest is Small; on Speed, Fastest makes any brain quicker."
                 }
                 Repeater {
-                    model: [["small", "Small", "Quick (Phi-4-mini)"], ["medium", "Medium", "Smarter, great at explaining (Gemma 4 E4B)"], ["large", "Large", "The smartest, best at building apps (Qwen2.5-Coder 14B)"]]
+                    model: [["small", "Small", "Quick (Phi-4-mini)"], ["medium", "Medium", "Smarter, great at explaining (Gemma 4 E4B)"], ["large", "Large", "Best at building apps and games (Qwen2.5-Coder 14B)"], ["genius", "Genius", "Thinks before it answers (on Smartest): the best at questions, maths and explaining (Qwen3 14B)"]]
                     delegate: Rectangle {
                         required property var modelData
                         readonly property var b: (win.st.brains || {})[modelData[0]] || { downloaded: false, fits: false, gb: 0, mem: 0 }
