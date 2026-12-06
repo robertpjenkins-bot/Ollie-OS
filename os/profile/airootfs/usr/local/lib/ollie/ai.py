@@ -138,13 +138,45 @@ def effort():
     return e if e in EFFORTS else "fast"
 
 
-def warm(model):
-    """Load the model now (and keep it loaded an hour), so the first answer does not wait for it."""
+def chat_body(model, history, tools_ok):
+    """What Ollie AI sends Ollama for an answer. (Always built the same way, so
+    the brain loaded for one answer is the one used for the next: a different
+    memory size would make Ollama load it all over again.)"""
+    body = {"model": model, "messages": history, "stream": True,
+            "options": {"num_ctx": EFFORTS[effort()], "temperature": 0.6}, "keep_alive": "60m"}
+    if effort() == "fast" and history and history[0]["role"] == "system":
+        body["messages"] = [{"role": "system", "content": history[0]["content"] + FAST_NOTE}] + history[1:]
+    if tools_ok:
+        body["tools"] = TOOLS
+    # Thinking out loud first (Gemma 4, Qwen 3...): only on Smartest. It is
+    # what makes them slow. (Only models that can think take "think".)
+    caps = caps_of(model)
+    if ("thinking" in caps) if caps is not None else model.startswith(("qwen3", "gemma4")):
+        body["think"] = effort() == "smart"
+    return body
+
+
+def loaded():
+    """The models Ollama has in memory now: {name: on the graphics chip (bytes)}, or None."""
+    try:
+        with urllib.request.urlopen(API + "/api/ps", timeout=3) as r:
+            return {m.get("name", ""): m.get("size_vram", 0) for m in json.load(r).get("models", [])}
+    except Exception:
+        return None
+
+
+def warm(model, system="", tools_ok=False):
+    """Load the brain now, with the settings answers use, and read Ollie AI's
+    instructions (Ollama keeps what it read): the first answer does not wait
+    for either. It is kept loaded for an hour."""
     def go():
         try:
-            req = urllib.request.Request(API + "/api/generate", data=json.dumps({"model": model, "keep_alive": "60m"}).encode(),
-                                         headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=600).read()
+            body = chat_body(model, [{"role": "system", "content": system}] if system else [], tools_ok)
+            body["stream"] = False
+            body["options"]["num_predict"] = 1
+            body.pop("think", None)
+            req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+            urllib.request.urlopen(req, timeout=900).read()
         except Exception:
             pass
     if model:
@@ -571,6 +603,12 @@ class Chat:
     def tools_ok(self):
         return tools_ok_for(getattr(self, "model", ""))
 
+    def warm(self):
+        """The brain (and on Balanced or Smartest the teammate) loaded and ready."""
+        warm(self.model, self.history[0]["content"] if self.history else "", self.tools_ok())
+        if effort() != "fast":
+            warm(self.teammate()[1])
+
     def add_files(self, entries):
         """Model files (found_gguf's entries) into Ollama, one by one (the Brains list shows which)."""
         for f in entries:
@@ -832,8 +870,7 @@ class Chat:
             self.messages, self.history = [], [{"role": "system", "content": self.system()}]
             self.started = time.strftime("%Y-%m-%d %H-%M")
         self.write()
-        warm(self.model)
-        warm(self.teammate()[1])
+        self.warm()
 
     def ask(self, text):
         if self.busy or not text.strip():
@@ -854,7 +891,8 @@ class Chat:
             question = self.history[-1]["content"]
             # Teamwork: the teammate brain checks the answer and makes it better.
             # (With a teammate, each answer says which brain wrote it.)
-            tsize, tmodel = self.teammate()
+            # (Not on Fastest: a second brain makes each answer wait for it.)
+            tsize, tmodel = self.teammate() if effort() != "fast" else ("", "")
             me = (self.model if self.size not in SIZES else self.size.capitalize()) if tmodel else ""
             made, text = self.turn(self.model, self.history, me, self.tools_ok())
             if tmodel and not self.stop and (text or made):
@@ -939,17 +977,15 @@ class Chat:
         return made, text
 
     def stream(self, shown, model, history, tools_ok):
-        body = {"model": model, "messages": history, "stream": True,
-                "options": {"num_ctx": EFFORTS[effort()], "temperature": 0.6}, "keep_alive": "60m"}
-        if effort() == "fast" and history and history[0]["role"] == "system":
-            body["messages"] = [{"role": "system", "content": history[0]["content"] + FAST_NOTE}] + history[1:]
-        if tools_ok:
-            body["tools"] = TOOLS
-        # Thinking out loud first (Gemma 4, Qwen 3...): only on Smartest. It is
-        # what makes them slow. (Only models that can think take "think".)
-        caps = caps_of(model)
-        if ("thinking" in caps) if caps is not None else model.startswith(("qwen3", "gemma4")):
-            body["think"] = effort() == "smart"
+        body = chat_body(model, history, tools_ok)
+        # While waiting for the first word: what it is doing.
+        mem = loaded()
+        if not shown["text"]:
+            with self.lock:
+                shown["text"] = ("*Reading your question\u2026*" if mem is None or any(n == model or n == model + ":latest" for n in mem)
+                                 else "*Loading the brain into memory (once; it can take a minute)\u2026*")
+            self.write()
+        waiting = shown["text"]
         req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
         content, calls, last_write = "", [], 0.0
         with urllib.request.urlopen(req, timeout=900) as r:
@@ -962,7 +998,7 @@ class Chat:
                 if d.get("error"):
                     raise RuntimeError(d["error"])
                 msg = d.get("message", {})
-                if msg.get("thinking") and not content and not shown["text"]:
+                if msg.get("thinking") and not content and shown["text"] in ("", waiting):
                     with self.lock:
                         shown["text"] = "*Thinking it over\u2026*"
                     self.write()
@@ -976,6 +1012,10 @@ class Chat:
                 calls += msg.get("tool_calls") or []
                 if d.get("done"):
                     break
+        if not content:
+            with self.lock:
+                if shown["text"] == waiting or shown["text"].startswith("*Thinking"):
+                    shown["text"] = ""
         return content, calls
 
 
@@ -989,8 +1029,7 @@ def main():
         return
     chat = Chat()
     if chat.status == "ready":  # (loading the brain now: the first answer comes sooner)
-        warm(chat.model)
-        warm(chat.teammate()[1])
+        chat.warm()
     # Model files found since the last start: added by themselves.
     if chat.server and any(not f["usb"] for f in chat.found):
         threading.Thread(target=chat.add_files, args=([f for f in chat.found if not f["usb"]],), daemon=True).start()
@@ -1034,6 +1073,7 @@ def main():
             os.makedirs(os.path.dirname(EFFORT_FILE), exist_ok=True)
             open(EFFORT_FILE, "w").write(rest + "\n")
             chat.write()
+            chat.warm()  # (with this speed's settings, ready for the next question)
         elif cmd == "team":
             # Teamwork: a second brain checks and improves each answer.
             os.makedirs(os.path.dirname(TEAM_FILE), exist_ok=True)
