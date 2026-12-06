@@ -21,7 +21,8 @@ Window {
     visible: true
     color: "transparent"
     title: "Ollie AI"
-    width: Math.min(480, Screen.width)
+    // (At most 460 wide, and never more than 85% of a narrow screen.)
+    width: Math.min(460, Math.round(Screen.width * 0.85))
     height: Screen.height
     LayerShell.Window.scope: "ollie-ai"
     LayerShell.Window.layer: LayerShell.Window.LayerTop
@@ -88,7 +89,9 @@ Window {
             anchors.margins: 16
             spacing: 12
 
-            // --- Top: name, what runs it, new chat, folder, close ---
+            // --- Top: name, what runs it, close; then new chat, brains, folder ---
+            // (Two rows, and everything can shrink: it fits however wide the
+            // buttons are drawn and however narrow the screen is.)
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
@@ -96,17 +99,36 @@ Window {
                 ColumnLayout {
                     spacing: 0
                     Layout.fillWidth: true
-                    Label { text: "Ollie AI"; color: win.ink; font.pixelSize: 22; font.bold: true }
+                    Layout.preferredWidth: 100
+                    Layout.minimumWidth: 0
+                    Label { text: "Ollie AI"; color: win.ink; font.pixelSize: 22; font.bold: true; Layout.fillWidth: true; elide: Text.ElideRight }
                     Label {
                         Layout.fillWidth: true; elide: Text.ElideRight
                         text: win.st.status === "ready" ? win.brainName(win.st.size === "other" ? win.st.model : win.st.size) + (win.st.team ? " + " + win.brainName(win.st.team) + " (team)" : "") + " · runs on this computer" : "runs on this computer"
                         color: win.dim; font.pixelSize: 13
                     }
                 }
-                ToolButton { text: "New chat"; visible: win.st.status === "ready" && !win.showBrains; onClicked: win.say("new") }
-                ToolButton { text: win.showBrains ? "Chat" : "Brains"; visible: win.st.status === "ready"; onClicked: win.showBrains = !win.showBrains }
-                ToolButton { text: "Folder"; onClicked: win.say("folder") }
-                ToolButton { text: "✕"; font.pixelSize: 18; onClicked: win.say("quit") }
+                ToolButton {
+                    Layout.alignment: Qt.AlignTop
+                    onClicked: win.say("quit")
+                    contentItem: Label { text: "\u2715"; color: win.ink; font.pixelSize: 20; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                }
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                component Top: Button {
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 10
+                    Layout.minimumWidth: 0
+                    flat: true
+                    palette.buttonText: win.ink
+                    contentItem: Label { text: parent.text; color: win.ink; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
+                    background: Rectangle { radius: 8; color: parent.down ? "#2A3A75" : parent.hovered ? "#22306A" : win.bubble }
+                }
+                Top { text: "New chat"; visible: win.st.status === "ready" && !win.showBrains; onClicked: win.say("new") }
+                Top { text: win.showBrains ? "Back to chat" : "Brains"; visible: win.st.status === "ready"; onClicked: win.showBrains = !win.showBrains }
+                Top { text: "Folder"; onClicked: win.say("folder") }
             }
 
             // --- Off (said No, or an older Ollie OS): turn it on ---
@@ -127,9 +149,15 @@ Window {
             }
 
             // --- The brains: download, use, delete (and how a download goes) ---
-            ColumnLayout {
+            ScrollView {
+                id: brainsView
                 visible: win.st.status === "pick" || (win.st.status === "ready" && win.showBrains)
                 Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+            ColumnLayout {
+                width: brainsView.availableWidth
                 spacing: 10
                 Label {
                     Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.ink; font.pixelSize: 16
@@ -149,20 +177,23 @@ Window {
                         radius: 12
                         color: inUse ? "#13403E" : win.bubble
                         border.color: inUse ? win.teal : "transparent"
-                        RowLayout {
+                        ColumnLayout {
                             id: row
                             anchors.fill: parent
                             anchors.margins: 10
-                            spacing: 8
+                            spacing: 6
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 2
-                                Label { text: modelData[1] + (inUse ? "  \u2713 in use" : win.st.team === modelData[0] ? "  \u2713 teammate" : b.downloaded ? "  (downloaded)" : ""); color: win.ink; font.pixelSize: 16; font.bold: true }
+                                Label { Layout.fillWidth: true; wrapMode: Text.WordWrap; text: modelData[1] + (inUse ? "  \u2713 in use" : win.st.team === modelData[0] ? "  \u2713 teammate" : b.downloaded ? "  (downloaded)" : ""); color: win.ink; font.pixelSize: 16; font.bold: true }
                                 Label {
                                     Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
                                     text: modelData[2] + " \u00b7 about " + b.gb + " GB" + (b.fits ? "" : " \u00b7 needs " + b.mem + " GB of memory")
                                 }
                             }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
                             Button {
                                 visible: !b.downloaded && !getting
                                 enabled: b.fits && !(win.st.download || {}).size
@@ -177,6 +208,7 @@ Window {
                                 onClicked: win.say(win.st.team === modelData[0] ? "team off" : "team " + modelData[0])
                             }
                             Button { visible: b.downloaded && !inUse && win.st.team !== modelData[0]; text: "Delete"; onClicked: win.say("remove " + modelData[0]) }
+                            }
                         }
                     }
                 }
@@ -217,15 +249,18 @@ Window {
                         radius: 12
                         color: inUse ? "#13403E" : win.bubble
                         border.color: inUse ? win.teal : "transparent"
-                        RowLayout {
+                        ColumnLayout {
                             id: orow
                             anchors.fill: parent
                             anchors.margins: 10
-                            spacing: 8
+                            spacing: 6
                             Label {
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: win.ink; font.pixelSize: 15
                                 text: modelData.model + (inUse ? "  \u2713 in use" : mate ? "  \u2713 teammate" : "") + "  \u00b7 " + modelData.gb + " GB"
                             }
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
                             Button { visible: !inUse; text: "Use"; highlighted: true; onClicked: { win.say("use-model " + modelData.model); win.showBrains = false; } }
                             Button {
                                 visible: !inUse && win.st.status === "ready"
@@ -233,6 +268,7 @@ Window {
                                 onClicked: win.say(mate ? "team off" : "team model:" + modelData.model)
                             }
                             Button { visible: !inUse && !mate; text: "Delete"; onClicked: win.say("remove-model " + modelData.model) }
+                            }
                         }
                     }
                 }
@@ -256,11 +292,11 @@ Window {
                         implicitHeight: frow.implicitHeight + 20
                         radius: 12
                         color: win.bubble
-                        RowLayout {
+                        ColumnLayout {
                             id: frow
                             anchors.fill: parent
                             anchors.margins: 10
-                            spacing: 8
+                            spacing: 6
                             Label {
                                 Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: win.ink; font.pixelSize: 15
                                 text: modelData.file + "  \u00b7 " + modelData.gb + " GB"
@@ -281,8 +317,9 @@ Window {
                 }
                 Label {
                     Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
-                    text: "Have a model file (.gguf)? Put it in Downloads or in the Ollie AI folder's Brains folder: Ollie AI looks for it each time it opens."
+                    text: "Have a model file (.gguf)? Put it in Downloads or in the Ollie AI folder's Brains folder: Ollie AI finds it at each start and each time it opens, and adds it by itself."
                 }
+            }
             }
 
             // --- The chat ---
@@ -297,7 +334,7 @@ Window {
                 header: Label {
                     width: list.width
                     visible: win.st.messages.length === 0
-                    height: visible ? implicitHeight + 10 : 0
+                    height: visible ? contentHeight + 10 : 0
                     wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 15
                     text: "Hi! I'm Ollie AI. I run right here on this computer, so you can chat as much as you like.\n\nAsk me anything, ask me about your files, or say “make me a game where…” and I'll build it and open it."
                 }
@@ -338,7 +375,7 @@ Window {
                 }
                 ScrollBar.vertical: ScrollBar {}
             }
-            Item { visible: win.st.status !== "ready" || win.showBrains; Layout.fillHeight: true }
+            Item { visible: win.st.status === "notsetup" || win.st.status === "noserver"; Layout.fillHeight: true }
 
             // --- Typing ---
             RowLayout {
@@ -347,6 +384,8 @@ Window {
                 spacing: 8
                 ScrollView {
                     Layout.fillWidth: true
+                    Layout.preferredWidth: 100
+                    Layout.minimumWidth: 0
                     Layout.preferredHeight: Math.min(140, Math.max(46, input.implicitHeight))
                     TextArea {
                         id: input

@@ -121,14 +121,67 @@ def gguf_name(path):
     return "ollie-" + (re.sub(r"[^a-z0-9.]+", "-", base).strip("-.")[:40] or "model")
 
 
+BAD_FILE = os.path.join(HOME, ".config/ollie/ai-bad-models")  # model files Ollama could not take
+
+
+def bad_files():
+    try:
+        return set(open(BAD_FILE).read().splitlines())
+    except OSError:
+        return set()
+
+
+def add_gguf(path):
+    """A model file into Ollama (as ollie-NAME). A file it cannot take is
+    remembered (with its size), so it is not tried again and again."""
+    mf = os.path.join(RUN, "ollie-ai-Modelfile-%d" % os.getpid())
+    with open(mf, "w") as f:
+        f.write('FROM "%s"\n' % path.replace('"', '\\"'))
+    try:
+        ok = subprocess.run(["ollama", "create", gguf_name(path), "-f", mf], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, timeout=1800).returncode == 0
+    except Exception:
+        ok = False
+    os.remove(mf)
+    if not ok:
+        os.makedirs(os.path.dirname(BAD_FILE), exist_ok=True)
+        with open(BAD_FILE, "a") as f:
+            f.write("%s|%d\n" % (path, os.path.getsize(path)))
+    return ok
+
+
+def ollama_names(wait=0):
+    """The models Ollama has (waiting up to WAIT seconds for it to start), or None."""
+    for i in range(max(1, wait // 3)):
+        try:
+            with urllib.request.urlopen(API + "/api/tags", timeout=3) as r:
+                return [m.get("name", "") for m in json.load(r).get("models", [])]
+        except Exception:
+            if i < wait // 3 - 1:
+                time.sleep(3)
+    return None
+
+
+def scan():
+    """At each start (login): the folder, then every model file found in
+    Downloads or Ollie AI/Brains is added to Ollama by itself."""
+    make_folder()
+    names = ollama_names(wait=180)
+    if names is None:
+        return
+    for f in found_gguf(names):
+        add_gguf(f["path"])
+
+
 def found_gguf(names):
     """Model files in Downloads and Ollie AI/Brains not added to Ollama yet."""
-    found = []
+    found, bad = [], bad_files()
     for d in (os.path.join(HOME, "Downloads"), BRAINS_DIR):
         try:
             for f in sorted(os.listdir(d)):
                 p = os.path.join(d, f)
-                if f.lower().endswith(".gguf") and os.path.isfile(p) and gguf_name(p) not in names and gguf_name(p) + ":latest" not in names:
+                if (f.lower().endswith(".gguf") and os.path.isfile(p) and gguf_name(p) not in names and gguf_name(p) + ":latest" not in names
+                        and "%s|%d" % (p, os.path.getsize(p)) not in bad):
                     found.append({"path": p, "file": f, "gb": round(os.path.getsize(p) / 1e9, 1)})
         except OSError:
             pass
@@ -271,7 +324,8 @@ def make_folder():
                     "Apps   the apps and games it made (they are in the apps menu too)\n"
                     "Chats  every chat, so a grown-up can read them\n"
                     "Brains put AI model files (.gguf) here (or in Downloads): Ollie AI finds\n"
-                    "       them each time it opens, and its Brains list can add them\n\n"
+                    "       them at each start and each time it opens, and adds them to its\n"
+                    "       Brains list by itself\n\n"
                     "Its brain (the AI model) is in /var/lib/ollama. It runs on this computer:\n"
                     "nothing you type is sent to the internet.\n")
 
@@ -333,6 +387,16 @@ class Chat:
 
     def tools_ok(self):
         return tools_ok_for(getattr(self, "model", ""))
+
+    def add_files(self, paths):
+        """Model files into Ollama, one by one (the Brains list shows which)."""
+        for path in paths:
+            self.adding = os.path.basename(path)
+            self.write()
+            add_gguf(path)
+        self.adding = ""
+        self.refresh_status()
+        self.write()
 
     def teammate(self):
         """The teammate brain (size, model), when one is picked, downloaded and not the one in use."""
@@ -595,9 +659,14 @@ def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "--pull":
         sys.exit(pull(sys.argv[2], sys.argv[3]))
     make_folder()
-    if len(sys.argv) >= 2 and sys.argv[1] == "--folder":
+    if len(sys.argv) >= 2 and sys.argv[1] in ("--folder", "--scan"):
+        if sys.argv[1] == "--scan":
+            scan()
         return
     chat = Chat()
+    # Model files found since the last start: added by themselves.
+    if chat.server and chat.found:
+        threading.Thread(target=chat.add_files, args=([f["path"] for f in chat.found],), daemon=True).start()
     env = dict(os.environ, QT_FORCE_STDERR_LOGGING="1", QT_MESSAGE_PATTERN="%{message}",
                QT_LOGGING_RULES="qml.debug=true;js.debug=true;default.debug=true", QML_XHR_ALLOW_FILE_READ="1")
     ui = subprocess.Popen(["qml6", QML, "--", "state=" + STATE], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, text=True)
@@ -653,17 +722,7 @@ def main():
                 chat.write()
         elif cmd == "add" and rest.lower().endswith(".gguf") and os.path.isfile(rest):
             # A model file found on this computer: into Ollama, as ollie-NAME.
-            def add(path=rest):
-                chat.adding = os.path.basename(path)
-                chat.write()
-                mf = os.path.join(RUN, "ollie-ai-Modelfile")
-                with open(mf, "w") as f:
-                    f.write('FROM "%s"\n' % path)
-                subprocess.run(["ollama", "create", gguf_name(path), "-f", mf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                chat.adding = ""
-                chat.refresh_status()
-                chat.write()
-            threading.Thread(target=add, daemon=True).start()
+            threading.Thread(target=chat.add_files, args=([rest],), daemon=True).start()
         elif cmd in ("get", "use", "remove", "on", "retry"):
             # The brains: download one, use one, delete one; turn Ollie AI on; try again.
             if cmd == "retry":
