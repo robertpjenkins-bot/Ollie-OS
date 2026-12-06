@@ -1,0 +1,36 @@
+name: Put the newest files on Ollie OS 2.2
+
+# One time: the ISO as one file (with its checksum) and the newest installers
+# from "Ollie OS (newest)", and the Latest Updater, onto "Ollie OS 2.2" (its
+# old two-part ISO goes). No tag is made. Runs when .github/files-2-2.txt is pushed.
+on:
+  push:
+    branches: ["claude/fervent-gates-cs7smv"]
+    paths: [".github/files-2-2.txt"]
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p rel
+          gh release download ollie-os-newest -D rel -p 'ollie-os-*.iso' -p 'ollie-os-*.iso.sha256' \
+            -p 'Ollie-OS-Installer-Windows.exe' -p 'Ollie-OS-Installer-Mac.dmg' -p 'Ollie-OS-Installer-x86_64.AppImage'
+          cp downloads/Ollie-OS-Latest-Updater-x86_64.AppImage rel/
+          ls -la rel
+          [ "$(ls rel | wc -l)" -eq 6 ]
+          ls rel/*.iso >/dev/null
+          for a in $(gh release view ollieosv2.2 --json assets -q '.assets[].name'); do
+            case "$a" in ollie-os-*.iso*) gh release delete-asset ollieosv2.2 "$a" -y ;; esac
+          done
+          gh release upload ollieosv2.2 --clobber rel/*
+          gh release view ollieosv2.2 --json assets -q '.assets[] | .name + " " + (.size|tostring)'
