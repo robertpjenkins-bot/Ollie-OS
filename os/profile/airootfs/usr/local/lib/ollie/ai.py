@@ -135,7 +135,7 @@ def tools_ok_for(model):
 #   balanced  no thinking out loud first, the usual answers
 #   smart     the model thinks it over first (if it can), the biggest memory
 EFFORT_FILE = os.path.join(HOME, ".config/ollie/ai-effort")
-EFFORTS = {"fast": 8192, "balanced": 16384, "smart": 32768}  # its memory of the chat (tokens)
+EFFORTS = {"fast": 8192, "balanced": 16384, "smart": 32768}  # (the Speeds; the chat memory is chat_memory's, the same for all)
 FAST_NOTE = ("\n\nBe quick: answer in one to three short sentences, unless the person asks for more, "
              "for a list or for an app or game (then make the whole thing).")
 
@@ -171,12 +171,13 @@ def total_gb():
 
 
 def chat_memory(model):
-    """The chat memory (tokens) this brain gets: what the Speed asks for, but
-    never more than fits beside the brain in this computer's RAM (with room
-    for Ollie OS and an app or two). Too much made Ollama run out of memory
-    and stop (Large on Smartest needed 12 to 15 GB). It only depends on the
-    computer and the brain, so it doesn't change between answers."""
-    want = EFFORTS[effort()]
+    """The chat memory (tokens) this brain gets: 16384, but never more than
+    fits beside the brain in this computer's RAM (with room for Ollie OS and
+    an app or two; too much made Ollama run out of memory and stop). The same
+    on every Speed and for every answer: a brain is loaded into memory once
+    and stays there (keep_alive -1) until the computer is turned off, or the
+    person frees the memory in Brains. (A different size would load it again.)"""
+    want = 16384
     gb = model_gb(model)
     if not gb:
         return want
@@ -192,7 +193,7 @@ def chat_body(model, history, tools_ok):
     the brain loaded for one answer is the one used for the next: a different
     memory size would make Ollama load it all over again.)"""
     body = {"model": model, "messages": history, "stream": True,
-            "options": {"num_ctx": chat_memory(model), "temperature": 0.6}, "keep_alive": "60m"}
+            "options": {"num_ctx": chat_memory(model), "temperature": 0.6}, "keep_alive": -1}  # (kept loaded: see chat_memory)
     if effort() == "fast" and history and history[0]["role"] == "system":
         body["messages"] = [{"role": "system", "content": history[0]["content"] + FAST_NOTE}] + history[1:]
     if tools_ok:
@@ -376,7 +377,7 @@ def picture_b64(path):
 
 def describe_pictures(model, paths, question):
     """A brain that can see describes the pictures (for one that can't)."""
-    body = {"model": model, "stream": False, "keep_alive": "10m", "options": {"num_ctx": 4096, "temperature": 0.2},
+    body = {"model": model, "stream": False, "keep_alive": 0, "options": {"num_ctx": 4096, "temperature": 0.2},  # (out of memory right after: room for the main brain)
             "messages": [{"role": "user", "images": [picture_b64(p) for p in paths],
                           "content": "Describe these pictures in detail for someone who can't see them: what is in them, where, the "
                                      "colours, and every word or number written in them. The person's question about them: " + question}]}
@@ -1098,6 +1099,7 @@ class Chat:
                        if re.sub(r":latest$", "", n) not in known]
         self.found = found_gguf(names)
         self.drives = usb_drives()
+        self.in_memory = sorted((loaded() or {}).keys()) if self.server else []
         self.note = ""
         if not self.on:
             self.status = "notsetup"            # (turned off at the first start, or older Ollie OS)
@@ -1112,7 +1114,7 @@ class Chat:
         if not hasattr(self, "mem"):
             self.refresh_status()
         with self.lock:
-            st = {"status": self.status, "note": self.note, "busy": self.busy, "doing": self.doing, "doing_since": self.doing_since, "question": self.question, "attached": [os.path.basename(p) for p in self.attached], "model": getattr(self, "model", ""),
+            st = {"status": self.status, "note": self.note, "busy": self.busy, "doing": self.doing, "doing_since": self.doing_since, "question": self.question, "attached": [os.path.basename(p) for p in self.attached], "in_memory": getattr(self, "in_memory", []), "model": getattr(self, "model", ""),
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
                   "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {}),
                   "team": self.teammate()[0], "others": getattr(self, "others", []), "found": getattr(self, "found", []),
@@ -1526,6 +1528,17 @@ def main():
             chat.new()
         elif cmd == "stop":
             chat.stop = True
+        elif cmd == "free-memory":
+            # The brains out of memory (RAM) now, for a big game; loaded again at the next question.
+            for m in list((loaded() or {}).keys()):
+                try:
+                    req = urllib.request.Request(API + "/api/generate", data=json.dumps({"model": m, "keep_alive": 0}).encode(),
+                                                 headers={"Content-Type": "application/json"})
+                    urllib.request.urlopen(req, timeout=60).read()
+                except Exception:
+                    pass
+            chat.refresh_status()
+            chat.write()
         elif cmd == "pick-picture":
             threading.Thread(target=chat.pick_picture, daemon=True).start()
         elif cmd == "attach":
@@ -1550,8 +1563,7 @@ def main():
             os.makedirs(os.path.dirname(EFFORT_FILE), exist_ok=True)
             open(EFFORT_FILE, "w").write(rest + "\n")
             chat.write()
-            if not chat.busy:
-                chat.warm()  # (with this speed's settings, ready for the next question)
+            # (Every Speed uses the same loaded brain: nothing is loaded again.)
         elif cmd == "team":
             # Teamwork: a second brain checks and improves each answer.
             os.makedirs(os.path.dirname(TEAM_FILE), exist_ok=True)

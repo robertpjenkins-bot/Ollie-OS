@@ -17,6 +17,7 @@
 // While busy, st.doing says what it is doing (since st.doing_since, in ms).
 // Pictures: pick-picture (a file picker) | attach "PATH" (dropped on the
 // window) | unattach N; st.attached: their names (sent with the next question).
+// free-memory: the brains in memory (st.in_memory) are taken out of it.
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -437,6 +438,20 @@ Window {
                     value: (win.st.usb || {}).pct || 0
                 }
                 Button { visible: !!((win.st.usb || {}).done || (win.st.usb || {}).error); text: "OK"; onClicked: win.say("usb-ok") }
+
+                // The brains in memory (RAM): they stay loaded (quick answers); freed here.
+                Label {
+                    visible: (win.st.in_memory || []).length > 0
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                    Layout.topMargin: 6
+                    text: "In memory now: " + (win.st.in_memory || []).join(", ") + ". A brain is loaded once and stays there until the computer is turned off, so answers start right away."
+                }
+                Button {
+                    visible: (win.st.in_memory || []).length > 0
+                    text: "Free the memory (for a big game)"
+                    enabled: !win.st.busy
+                    onClicked: win.say("free-memory")
+                }
 
                 // Teamwork: what it is.
                 Label {

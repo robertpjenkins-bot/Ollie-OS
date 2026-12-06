@@ -14,7 +14,8 @@
 #   ollie-ai-setup remove-model NAME  delete such a model
 #   ollie-ai-setup tune         Ollama's settings for this computer (less memory per
 #                               brain: one answer at a time, a smaller chat memory;
-#                               brains kept loaded an hour); restarts it if they changed
+#                               a brain stays loaded until the computer is turned off);
+#                               restarts it if they changed
 #   ollie-ai-setup no           take Ollie AI away (it is deleted)
 #   ollie-ai-setup --again      "no" again, at each start of a USB drive that
 #                               does not keep changes, and after updaters
@@ -53,11 +54,12 @@ downloaded() { # downloaded SIZE
 
 # Ollama's settings (a systemd drop-in): one answer at a time (each answer at
 # once would need its own chat memory), flash attention and a chat memory of
-# 8-bit numbers (half the memory), brains kept loaded for an hour.
+# 8-bit numbers (half the memory), a brain kept loaded (loaded once) until the
+# computer is turned off.
 readonly TUNE=/etc/systemd/system/ollama.service.d/ollie.conf
 tune() {
     local want
-    want=$'[Service]\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_FLASH_ATTENTION=1"\nEnvironment="OLLAMA_KV_CACHE_TYPE=q8_0"\nEnvironment="OLLAMA_KEEP_ALIVE=60m"'
+    want=$'[Service]\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_FLASH_ATTENTION=1"\nEnvironment="OLLAMA_KV_CACHE_TYPE=q8_0"\nEnvironment="OLLAMA_KEEP_ALIVE=-1"'
     [[ "$(cat "$TUNE" 2>/dev/null)" == "$want" ]] && return 0
     mkdir -p "${TUNE%/*}" && printf '%s\n' "$want" >"$TUNE"
     systemctl daemon-reload
