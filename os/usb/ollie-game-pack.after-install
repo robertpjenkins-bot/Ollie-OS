@@ -19,6 +19,8 @@ udevadm trigger --subsystem-match=hidraw --subsystem-match=input 2>/dev/null
 # Data Saver (the smaller Ollie OS), if it was picked: what this update put
 # back of the extra games and apps goes again.
 [[ -x /usr/local/bin/ollie-data-saver ]] && /usr/local/bin/ollie-data-saver --again >/dev/null 2>&1
+# No Ollie AI, if that was picked: what this update put back of it goes again.
+[[ -x /usr/local/bin/ollie-ai-setup ]] && /usr/local/bin/ollie-ai-setup --again >/dev/null 2>&1
 # Ollie OS Settings' grown-up settings stay as they were (first time: none).
 [[ -f /etc/ollie/parent.conf ]] ||
     { mkdir -p /etc/ollie && printf 'SCREEN_TIME=0\nSCANNER=off\nASKED=no\nPIN_MD5=\n' >/etc/ollie/parent.conf; }

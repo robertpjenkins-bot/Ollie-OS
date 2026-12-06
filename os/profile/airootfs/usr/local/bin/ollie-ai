@@ -1,0 +1,11 @@
+#!/bin/bash
+# Ollie AI: the chatbot that runs on this computer (ai.py, ai.qml).
+# Windows key + A (/usr/share/kglobalaccel/ollie-ai.desktop) runs this: it
+# opens Ollie AI, or closes it when it is open.
+set -uo pipefail
+if pgrep -u "$UID" -f 'share/ollie/ai\.qml' >/dev/null; then
+    pkill -u "$UID" -f 'lib/ollie/ai\.py'
+    pkill -u "$UID" -f 'share/ollie/ai\.qml'
+    exit 0
+fi
+exec python3 /usr/local/lib/ollie/ai.py "$@"

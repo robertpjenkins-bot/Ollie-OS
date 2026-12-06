@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Ollie AI
+GenericName=AI chatbot
+Comment=A chatbot that runs on this computer: ask anything, look at your files, make apps (Windows key + A)
+Exec=/usr/local/bin/ollie-ai
+Icon=ollie-ai
+Terminal=false
+Categories=Utility;Education;
+Keywords=ai;chat;chatbot;assistant;help;
+X-KDE-Shortcuts=Meta+A

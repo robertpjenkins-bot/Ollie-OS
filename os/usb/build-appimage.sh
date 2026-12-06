@@ -314,6 +314,9 @@ game_pack_files() { # game_pack_files: its files, into files=()
     done
     for f in "$air"/usr/share/plymouth/themes/ollie/*; do files+=("${f#"$air/"}"); done
     # The start menu with Recovery Mode next to Shut Down (Ollie OS's copy of KDE's).
+    # Ollie AI (turned on or off at the first start, or from its window).
+    files+=(usr/local/bin/ollie-ai usr/local/bin/ollie-ai-setup usr/local/lib/ollie/ai.py usr/local/share/ollie/ai.qml
+        usr/share/applications/ollie-ai.desktop usr/share/kglobalaccel/ollie-ai.desktop etc/xdg/autostart/ollie-ai-folder.desktop)
     files+=(usr/local/bin/ollie-data-saver usr/local/lib/ollie/start-menu etc/systemd/system/ollie-start-menu.service etc/systemd/system/multi-user.target.wants/ollie-start-menu.service
         etc/xdg/plasma-workspace/env/ollie-start-menu.sh etc/environment.d/20-ollie-firefox.conf)
     while IFS= read -r f; do files+=("${f#"$air/"}"); done < <(find "$air/usr/local/share/ollie/start-menu" -type f | sort)

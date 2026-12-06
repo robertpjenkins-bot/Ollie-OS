@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Ollie AI folder
+Comment=Makes the Ollie AI folder (its apps and chats) in each person's home folder, once Ollie AI is on
+Exec=sh -c 'grep -q "^MODEL=" /etc/ollie/ai 2>/dev/null && python3 /usr/local/lib/ollie/ai.py --folder'
+NoDisplay=true

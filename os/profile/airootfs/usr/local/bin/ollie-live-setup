@@ -83,3 +83,7 @@ fi
 if [[ -f /run/ollie-bootdir/ollie-data-saver && -x /usr/local/bin/ollie-data-saver ]]; then
     systemd-run --quiet --no-block --unit=ollie-data-saver-again /usr/local/bin/ollie-data-saver --again || true
 fi
+# No Ollie AI, if that was picked on this drive: taken off again too.
+if [[ -f /run/ollie-bootdir/ollie-ai-no && -x /usr/local/bin/ollie-ai-setup ]]; then
+    systemd-run --quiet --no-block --unit=ollie-ai-no-again /usr/local/bin/ollie-ai-setup --again || true
+fi

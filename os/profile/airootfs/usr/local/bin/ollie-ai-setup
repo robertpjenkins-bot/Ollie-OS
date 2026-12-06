@@ -1,0 +1,84 @@
+#!/bin/bash
+# Ollie AI's setup (root; the first start runs it as a system job):
+#   ollie-ai-setup yes small|medium|large   turn Ollie AI on: Ollama (the program
+#                                           that runs AI models on this computer,
+#                                           with the graphics chip if it can) and
+#                                           the model of that size, downloaded
+#   ollie-ai-setup no                       take Ollie AI away (it is deleted)
+#   ollie-ai-setup --again                  "no" again, at each start of a USB
+#                                           drive that does not keep changes
+# The models (open models that run on the computer itself):
+#   small   qwen3:4b            about 2.5 GB, needs 8 GB of memory
+#   medium  gemma3:12b          about 8.1 GB, needs 12 GB of memory
+#   large   qwen2.5-coder:14b   about 9 GB,   needs 16 GB of memory
+# (Qwen2.5-Coder: strong at writing code, so at building apps. Gemma 3: good
+# at talking and explaining.)
+# Remembered in /etc/ollie/ai (SIZE= MODEL=, or NO=1); how the download goes
+# in /run/ollie-ai-download ("PERCENT TEXT", then "DONE" or "ERROR TEXT").
+set -uo pipefail
+readonly CONF=/etc/ollie/ai STATUS=/run/ollie-ai-download ON_DRIVE=ollie-ai-no
+BOOTMNT="$(readlink -f /run/ollie-bootdir 2>/dev/null || true)"
+[[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
+
+model_of() { case "$1" in small) echo qwen3:4b ;; medium) echo gemma3:12b ;; large) echo qwen2.5-coder:14b ;; *) return 1 ;; esac; }
+say() { echo "$*" >"$STATUS.new" && chmod 0644 "$STATUS.new" && mv -f "$STATUS.new" "$STATUS"; }
+
+remove_ai() {
+    systemctl disable --now ollama.service >/dev/null 2>&1
+    local have=() p
+    for p in ollama ollama-vulkan ollama-cuda ollama-rocm; do pacman -Q "$p" >/dev/null 2>&1 && have+=("$p"); done
+    ((${#have[@]})) && pacman -Rns --noconfirm "${have[@]}" >/dev/null 2>&1
+    rm -rf /var/lib/ollama
+    rm -f /usr/local/bin/ollie-ai /usr/local/lib/ollie/ai.py /usr/local/share/ollie/ai.qml \
+        /usr/share/applications/ollie-ai.desktop /usr/share/kglobalaccel/ollie-ai.desktop \
+        /etc/xdg/autostart/ollie-ai-folder.desktop /usr/share/icons/hicolor/*/apps/ollie-ai.{png,svg}
+    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t /usr/share/icons/hicolor 2>/dev/null
+}
+
+case "${1:-}" in
+--again)
+    [[ "$(sed -n 's/^NO=//p' "$CONF" 2>/dev/null)" == 1 || (-n $BOOTMNT && -f $BOOTMNT/$ON_DRIVE) ]] || exit 0
+    remove_ai
+    exit 0
+    ;;
+no)
+    mkdir -p /etc/ollie && echo NO=1 >"$CONF"
+    # On a USB drive that does not keep changes: remembered there too.
+    if [[ -d /run/archiso && -n $BOOTMNT ]] && mountpoint -q "$BOOTMNT" && [[ "$(findmnt -no FSTYPE "$BOOTMNT")" == vfat ]]; then
+        mount -o remount,rw "$BOOTMNT" 2>/dev/null && { echo "No Ollie AI (ollie-ai-setup)" >"$BOOTMNT/$ON_DRIVE"; sync; mount -o remount,ro "$BOOTMNT"; }
+    fi
+    remove_ai
+    exit 0
+    ;;
+yes) ;;
+*) echo "usage: ollie-ai-setup yes small|medium|large | no | --again" >&2; exit 2 ;;
+esac
+
+size=${2:-}
+model="$(model_of "$size")" || { echo "the size is small, medium or large" >&2; exit 2; }
+mkdir -p /etc/ollie && printf 'SIZE=%s\nMODEL=%s\n' "$size" "$model" >"$CONF"
+chmod 0644 "$CONF"
+
+say "0 Getting Ollama, the program that runs Ollie AI"
+pacman -Q ollama >/dev/null 2>&1 || pacman -S --needed --noconfirm ollama >/dev/null 2>&1 ||
+    { say "ERROR Ollama could not be installed. Is the internet connected? Open Ollie AI to try again."; exit 1; }
+# With the graphics chip, when there is a version of Ollama for it (much
+# quicker answers); without, the processor does it.
+gpu="$(lspci 2>/dev/null | grep -iE 'vga|3d|display')"
+extra=""
+if grep -qi nvidia <<<"$gpu"; then extra=ollama-cuda
+elif grep -qiE 'amd|ati|intel' <<<"$gpu"; then extra=ollama-vulkan
+fi
+if [[ -n $extra ]] && pacman -Si "$extra" >/dev/null 2>&1; then
+    say "1 Getting Ollama for this computer's graphics chip"
+    yes | timeout 900 pacman -S --needed "$extra" >/dev/null 2>&1 || true
+fi
+systemctl enable --now ollama.service >/dev/null 2>&1
+for _ in $(seq 1 60); do curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
+curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 ||
+    { say "ERROR Ollama did not start. Restart the computer and open Ollie AI to try again."; exit 1; }
+
+say "2 Downloading Ollie AI's brain ($model)"
+python3 /usr/local/lib/ollie/ai.py --pull "$model" "$STATUS" || exit 1
+say "DONE"
+exit 0

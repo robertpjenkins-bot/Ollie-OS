@@ -46,6 +46,44 @@ Firefox, Files, Ollie Paint, School, Settings and the App Center stay. Only Reco
     kdialog --title "Ollie OS" --passivepopup "Data Saver: making Ollie OS smaller. This takes a minute or two." 10
 }
 
+# Ollie AI: a chatbot that runs on this computer (ollie-ai). Yes: how big
+# (only the sizes this computer has the memory for), then it is downloaded in
+# the background (ollie-ai-setup, as a system job). No: it is deleted.
+ask_ai() {
+    local mem size args=()
+    mem=$(($(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1048576 + 1))
+    kdialog --title "Ollie AI" --icon ollie-ai --yes-label "Yes, I want Ollie AI" --no-label "No thanks" --yesno \
+        "Do you want Ollie AI?
+
+Ollie AI is a chatbot that runs right on this computer:
+  • Windows key + A opens it on the right side of the screen
+  • Ask it anything, as much as you like: no limits, and no internet
+     needed once it is downloaded (nothing you type leaves this computer)
+  • It can look at your files, and build apps and games and open them
+  • It follows kid-friendly rules, and every chat is saved in the
+     Ollie AI folder, where a grown-up can read it
+
+No takes it off this computer." 2>/dev/null
+    if (($? != 0)); then
+        sudo -n systemd-run --quiet --no-block --unit="ollie-ai-no-$$" /usr/local/bin/ollie-ai-setup no 2>/dev/null
+        return 0
+    fi
+    ((mem >= 8)) && args+=(small "Small: quick (2.5 GB download)" "$( ((mem < 12)) && echo on || echo off)")
+    ((mem >= 12)) && args+=(medium "Medium: smarter, great at explaining (8.1 GB download)" "$( ((mem >= 12 && mem < 16)) && echo on || echo off)")
+    ((mem >= 16)) && args+=(large "Large: the smartest, best at building apps (9 GB download)" "$( ((mem >= 16)) && echo on || echo off)")
+    if ((${#args[@]} == 0)); then
+        kdialog --title "Ollie AI" --sorry "Ollie AI needs a computer with at least 8 GB of memory, and this one has $mem GB. Ollie AI is taken off." 2>/dev/null
+        sudo -n systemd-run --quiet --no-block --unit="ollie-ai-no-$$" /usr/local/bin/ollie-ai-setup no 2>/dev/null
+        return 0
+    fi
+    size="$(kdialog --title "Ollie AI" --geometry 620x300 --radiolist "How big should Ollie AI's brain be? Bigger is smarter.
+(This computer has $mem GB of memory.)" "${args[@]}" 2>/dev/null)" || size=""
+    [[ -n $size ]] || size="${args[0]}"
+    sudo -n systemd-run --quiet --no-block --unit="ollie-ai-setup-$$" /usr/local/bin/ollie-ai-setup yes "$size" 2>/dev/null
+    python3 /usr/local/lib/ollie/ai.py --folder 2>/dev/null
+    kdialog --title "Ollie AI" --passivepopup "Ollie AI is downloading. Press the Windows key + A to see how it is going." 12 2>/dev/null
+}
+
 # Has the first start been done (the account made or skipped)?
 setup_done=0
 for done in /var/lib/ollie/setup-done "$BOOTMNT/ollie-account.conf" "$BOOTMNT/ollie-setup-skipped"; do
@@ -68,6 +106,7 @@ if [[ -d /run/archiso ]]; then
         : >"$asked"
         ask_language
         ask_edition
+        ask_ai
     fi
 elif [[ -e $AFTER_RECOVERY && ! $HOME/.config/ollie/language-asked -nt $AFTER_RECOVERY ]]; then
     ask_language
@@ -75,6 +114,7 @@ elif [[ -e $AFTER_RECOVERY && ! $HOME/.config/ollie/language-asked -nt $AFTER_RE
     # again if it was picked before (the new Ollie OS came with it all).
     if ((setup_session)); then
         ask_edition
+        ask_ai
     else
         sudo -n systemd-run --quiet --no-block --unit="ollie-data-saver-$$" /usr/local/bin/ollie-data-saver --again 2>/dev/null
     fi
