@@ -177,6 +177,14 @@ def loaded():
 OLLAMA_BUSY = threading.Lock()  # held while the brain is being loaded early (answers wait, not load it twice)
 
 
+def live_in_ram():
+    """Ollie OS running from its USB drive, its changes kept in RAM (no OLLIE_DATA part)."""
+    try:
+        return os.path.isdir("/run/archiso") and not re.search(r"cow_label=|cow_device=", open("/proc/cmdline").read())
+    except OSError:
+        return False
+
+
 def free_gb():
     """Memory free for a brain now (GB)."""
     try:
@@ -1159,9 +1167,12 @@ class Chat:
                 shown["text"] = ("*Reading your question\u2026*" if ready else "*Loading the brain into memory (once; it can take a minute)\u2026*")
         need = next((SIZES[k][2] + 1.5 for k in SIZES if model in CANDIDATES[k]), 0)  # (the brain, and its chat memory)
         free = free_gb()
-        self.do(("Reading" if ready else "Loading %s into memory (%s%.1f GB free), then reading" % (who_name, "needs about %.0f GB; " % need if need else "", free))
+        self.do(("Reading" if ready else "Loading %s into the computer's memory (RAM: %s%.1f GB free), then reading" % (who_name, "needs about %.0f GB, " % need if need else "", free))
                 + (" your question" if model == self.model else " the answer")
-                + (". Not much memory is free: close other apps if it stops" if not ready and need and free < need else ""))
+                + (". Not enough RAM is free: close other apps (like Firefox) or use a smaller brain. (Space on a drive or USB drive doesn't help: a brain runs in RAM.)"
+                   if not ready and need and free < need else "")
+                + (" Ollie OS is running from its USB drive, so its files (and the brains) are kept in RAM too: install it on a drive for more."
+                   if not ready and need and free < need and live_in_ram() else ""))
         waiting = shown["text"]
         # (If the brain is being loaded early right now: wait for it, not load it twice.)
         with OLLAMA_BUSY:
@@ -1191,7 +1202,7 @@ class Chat:
                         if shown["text"] == waiting:
                             shown["text"] = ""
                     raise BrainStopped("The %s brain stopped before it finished answering. Ollama said: \u201c%s\u201d.\n\n"
-                                       "This computer has %.1f GB of memory free now. Close other apps (like Firefox), press "
+                                       "This computer has %.1f GB of memory (RAM) free now; space on a drive or USB drive doesn't help, a brain runs in RAM. Close other apps (like Firefox), press "
                                        "\u26a1 Fastest, or use a smaller brain (Medium or Small) in Brains, then ask again. "
                                        "(Ollama's log is in the Ollie AI folder: \u201cOllama log.txt\u201d.)"
                                        % (who_name, why, free_gb()))
