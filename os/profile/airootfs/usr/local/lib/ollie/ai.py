@@ -254,6 +254,36 @@ def ollama_reason():
     return re.sub(r"\s+", " ", hits[-1])[-200:] if hits else ""
 
 
+def unescape(x):
+    """A JSON string's inside (maybe cut off in the middle of an escape) as text."""
+    x = re.sub(r"\\(u[0-9a-fA-F]{0,3})?$", "", x)
+    return re.sub(r'\\(u[0-9a-fA-F]{4}|["\\/bfnrt])', lambda m: chr(int(m.group(1)[1:], 16)) if m.group(1)[0] == "u"
+                  else {"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}.get(m.group(1), m.group(1)), x)
+
+
+def text_app(t):
+    """(name, html) of a make_app call written as text, even if it was cut off; or None."""
+    if not re.search(r'"make_app"', t):
+        return None
+    name = re.search(r'"arguments"\s*:\s*\{\s*"name"\s*:\s*"((?:[^"\\]|\\.)*)"', t)
+    html = re.search(r'"html"\s*:\s*"(.*)', t, re.S)
+    if not html:
+        return None
+    body = re.sub(r'"\s*\}\s*\}?\s*\]?\s*(```|</tool_call>)?\s*$', "", html.group(1))
+    code = unescape(body)
+    if "<" not in code:
+        return None
+    # Cut off before its end: closed, so it still opens.
+    low = code.lower()
+    if "<script" in low and low.count("<script") > low.count("</script"):
+        code += "\n</script>"
+    if "<body" in low and "</body>" not in low:
+        code += "\n</body>"
+    if "<html" in low and "</html>" not in low:
+        code += "\n</html>"
+    return (unescape(name.group(1)) if name else "My App"), code
+
+
 TOOLISH = re.compile(r'\s*(```(?:json)?\s*)?(<tool_call>\s*)?[\[{]\s*\{?\s*"(name|function)"')
 
 
@@ -269,15 +299,11 @@ def text_tool_calls(content):
         d = json.loads(t, strict=False)
         items = d if isinstance(d, list) else [d]
     except ValueError:
-        # (Not quite JSON, often a long app: its name and HTML are taken out.)
-        name = re.search(r'"name"\s*:\s*"([^"]+)"', t)
-        app = re.search(r'"arguments"\s*:\s*\{\s*"name"\s*:\s*"([^"]*)"\s*,\s*"html"\s*:\s*"(.*)"\s*\}\s*\}?\s*$', t, re.S)
-        if name and name.group(1) == "make_app" and app:
-            try:
-                html = json.loads('"%s"' % app.group(2), strict=False)
-            except ValueError:
-                html = codecs.decode(app.group(2), "unicode_escape", "replace")
-            items = [{"name": "make_app", "arguments": {"name": app.group(1), "html": html}}]
+        # (Not quite JSON, or cut off at the end (a long app): its name and HTML
+        # are taken out, and what was cut off is closed.)
+        app = text_app(t)
+        if app:
+            items = [{"name": "make_app", "arguments": {"name": app[0], "html": app[1]}}]
     calls = []
     for it in items:
         if not isinstance(it, dict):
@@ -1193,7 +1219,11 @@ class Chat:
         # An app written in the answer instead of with the tool: a button makes
         # it an app (a model without tools: made and opened now).
         last = self.messages[-1] if self.messages else None
-        if last and not made:
+        if last and not made and TOOLISH.match(last["text"]):
+            app = text_app(last["text"])  # (a make_app call left as text: the button makes it)
+            if app:
+                last["app"] = app[1]
+        if last and not made and not last.get("app"):
             m = re.search(r"```html\s*(.*?)```", last["text"], re.S | re.I)
             if m and "<" in m.group(1):
                 last["app"] = m.group(1)
