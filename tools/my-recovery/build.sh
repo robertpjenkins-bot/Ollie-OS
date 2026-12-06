@@ -10,7 +10,7 @@ tool=${APPIMAGETOOL:?}
 app="$out/MyRecovery.AppDir"
 rm -rf "$app"
 install -D -m 0755 "$here/my-recovery" "$app/usr/bin/my-recovery"
-install -D -m 0755 "$os/profile/airootfs/usr/local/lib/ollie/recovery-helper" "$app/usr/share/my-recovery/recovery-helper"
+install -D -m 0755 "$here/recovery-helper" "$app/usr/share/my-recovery/recovery-helper"
 cat >"$app/AppRun" <<'APPRUN'
 #!/bin/sh
 # AppImage entry point: My Recovery in a Konsole window, from a copy outside
