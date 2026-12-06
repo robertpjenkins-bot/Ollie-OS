@@ -218,6 +218,8 @@ keep_personal() {
                 done
             done
         done
+        # (Someone with nothing in it, like an unused setup account: nothing to keep.)
+        [[ -n "$(find "$dest" -type f -print -quit 2>/dev/null)" ]] || { rm -rf "${dest:?}"; continue; }
         echo "$name" >>"$kept/order"
     done </etc/passwd
     chmod 0700 "$kept"
