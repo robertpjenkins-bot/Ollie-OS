@@ -18,6 +18,7 @@ the words of the Typing Scanner's list are hidden in what it says, and every
 chat is saved in Ollie AI/Chats, where a grown-up can read it.
 """
 import codecs
+import http.client
 import json
 import os
 import re
@@ -25,6 +26,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 
 API = "http://127.0.0.1:11434"
@@ -170,6 +172,32 @@ def loaded():
         return None
 
 
+OLLAMA_BUSY = threading.Lock()  # held while the brain is being loaded early (answers wait, not load it twice)
+
+
+def free_gb():
+    """Memory free for a brain now (GB)."""
+    try:
+        return int(next(l for l in open("/proc/meminfo") if l.startswith("MemAvailable")).split()[1]) / 1048576
+    except Exception:
+        return 99.0
+
+
+def ollama_up(wait=60):
+    """Is Ollama answering? (Waits up to WAIT seconds.)"""
+    for _ in range(max(1, wait)):
+        try:
+            urllib.request.urlopen(API + "/api/version", timeout=2).read()
+            return True
+        except Exception:
+            time.sleep(1)
+    return False
+
+
+class BrainStopped(Exception):
+    """Ollama stopped before the brain answered (said kindly in the chat)."""
+
+
 def warm(model, system="", tools_ok=False):
     """Load the brain now, with the settings answers use, and read Ollie AI's
     instructions (Ollama keeps what it read): the first answer does not wait
@@ -181,7 +209,8 @@ def warm(model, system="", tools_ok=False):
             body["options"]["num_predict"] = 1
             body.pop("think", None)
             req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
-            urllib.request.urlopen(req, timeout=900).read()
+            with OLLAMA_BUSY:
+                urllib.request.urlopen(req, timeout=900).read()
         except Exception:
             pass
     if model:
@@ -940,7 +969,7 @@ class Chat:
                     self.history.append({"role": "assistant", "content": "(My teammate, the %s brain, added:) %s" % (tsize, ttext)})
         except Exception as e:
             with self.lock:
-                self.messages.append({"role": "assistant", "text": "Oops, something went wrong: %s" % e})
+                self.messages.append({"role": "assistant", "text": str(e) if isinstance(e, BrainStopped) else "Oops, something went wrong: %s" % e})
         with self.lock:
             self.busy, self.doing, self.question = False, "", None
             # (Empty answers are not shown.)
@@ -1044,6 +1073,43 @@ class Chat:
                 shown["text"] = ("*Reading your question\u2026*" if ready else "*Loading the brain into memory (once; it can take a minute)\u2026*")
         self.do(("Reading" if ready else "Loading %s into memory, then reading" % who_name) + (" your question" if model == self.model else " the answer"))
         waiting = shown["text"]
+        # (If the brain is being loaded early right now: wait for it, not load it twice.)
+        with OLLAMA_BUSY:
+            pass
+        content, calls = "", []
+        for attempt in range(3):
+            try:
+                content, calls = self.stream_once(shown, model, body, waiting)
+                break
+            except (ConnectionError, http.client.HTTPException, urllib.error.URLError, TimeoutError) as e:
+                # Ollama stopped or dropped the connection (often: not enough
+                # memory for the brain). Before any words: start it again, try again.
+                if self.stop or shown["text"] not in ("", waiting) or attempt == 2:
+                    detail = ""
+                    if isinstance(e, urllib.error.HTTPError):
+                        try:
+                            detail = json.loads(e.read() or b"{}").get("error", "")
+                        except Exception:
+                            pass
+                    with self.lock:
+                        if shown["text"] == waiting:
+                            shown["text"] = ""
+                    raise BrainStopped("The %s brain stopped before it finished answering%s. This usually means the computer ran out of "
+                                       "memory for it (it has %.1f GB free now). Close other apps (like Firefox), press \u26a1 Fastest, "
+                                       "or use a smaller brain (Medium or Small) in Brains, then ask again."
+                                       % (who_name, " (%s)" % detail if detail else "", free_gb()))
+                self.do("Ollama stopped before answering; trying again (%d of 2)" % (attempt + 1))
+                if not ollama_up(5):
+                    subprocess.run(["sudo", "-n", "systemctl", "restart", "ollama"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+                    ollama_up(60)
+                time.sleep(2)
+        if not content:
+            with self.lock:
+                if shown["text"] == waiting or shown["text"].startswith("*Thinking"):
+                    shown["text"] = ""
+        return content, calls
+
+    def stream_once(self, shown, model, body, waiting):
         req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
         content, calls, last_write = "", [], 0.0
         with urllib.request.urlopen(req, timeout=900) as r:
@@ -1054,6 +1120,8 @@ class Chat:
                     continue
                 d = json.loads(line)
                 if d.get("error"):
+                    if re.search(r"memory|runner|terminated|killed|stopped", d["error"], re.I):
+                        raise ConnectionError(d["error"])
                     raise RuntimeError(d["error"])
                 msg = d.get("message", {})
                 if msg.get("thinking") and not content and shown["text"] in ("", waiting):
@@ -1075,10 +1143,6 @@ class Chat:
                 calls += msg.get("tool_calls") or []
                 if d.get("done"):
                     break
-        if not content:
-            with self.lock:
-                if shown["text"] == waiting or shown["text"].startswith("*Thinking"):
-                    shown["text"] = ""
         return content, calls
 
 
@@ -1141,7 +1205,8 @@ def main():
             os.makedirs(os.path.dirname(EFFORT_FILE), exist_ok=True)
             open(EFFORT_FILE, "w").write(rest + "\n")
             chat.write()
-            chat.warm()  # (with this speed's settings, ready for the next question)
+            if not chat.busy:
+                chat.warm()  # (with this speed's settings, ready for the next question)
         elif cmd == "team":
             # Teamwork: a second brain checks and improves each answer.
             os.makedirs(os.path.dirname(TEAM_FILE), exist_ok=True)
