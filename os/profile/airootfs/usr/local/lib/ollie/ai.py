@@ -38,11 +38,11 @@ RUN = os.environ.get("XDG_RUNTIME_DIR", "/tmp")
 STATE = os.path.join(RUN, "ollie-ai-state.json")
 QML = "/usr/local/share/ollie/ai.qml"
 WORDS = "/usr/local/share/ollie/scanner-words.txt"
-SIZES = {"small": ("qwen3:4b", 8, 2.5), "medium": ("gemma3:12b", 12, 8.1), "large": ("qwen2.5-coder:14b", 16, 9)}
+SIZES = {"small": ("phi4-mini", 8, 2.5), "medium": ("gemma4", 12, 8), "large": ("qwen2.5-coder:14b", 16, 9)}
 # Models Ollama cannot give tools to: they ask for files with a line of text
 # (LIST: / FIND: / READ:), and an app they write in an ```html block is made
 # and opened by itself.
-NO_TOOLS = ("gemma3",)
+NO_TOOLS = ("gemma",)  # Gemma 3 and 4
 
 SYSTEM_NO_TOOLS = """
 How you use files and make apps (you have no tools, so you do it like this):

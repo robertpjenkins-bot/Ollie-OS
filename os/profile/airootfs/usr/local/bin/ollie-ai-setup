@@ -8,11 +8,12 @@
 #   ollie-ai-setup --again                  "no" again, at each start of a USB
 #                                           drive that does not keep changes
 # The models (open models that run on the computer itself):
-#   small   qwen3:4b            about 2.5 GB, needs 8 GB of memory
-#   medium  gemma3:12b          about 8.1 GB, needs 12 GB of memory
+#   small   phi4-mini           about 2.5 GB, needs 8 GB of memory
+#   medium  gemma4              about 8 GB,   needs 12 GB of memory
+#           (gemma3:12b if the model library has no gemma4)
 #   large   qwen2.5-coder:14b   about 9 GB,   needs 16 GB of memory
-# (Qwen2.5-Coder: strong at writing code, so at building apps. Gemma 3: good
-# at talking and explaining.)
+# (Qwen2.5-Coder: strong at writing code, so at building apps. Gemma: good at
+# talking and explaining. Phi-4-mini: small and quick.)
 # Remembered in /etc/ollie/ai (SIZE= MODEL=, or NO=1); how the download goes
 # in /run/ollie-ai-download ("PERCENT TEXT", then "DONE" or "ERROR TEXT").
 set -uo pipefail
@@ -20,7 +21,7 @@ readonly CONF=/etc/ollie/ai STATUS=/run/ollie-ai-download ON_DRIVE=ollie-ai-no
 BOOTMNT="$(readlink -f /run/ollie-bootdir 2>/dev/null || true)"
 [[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
 
-model_of() { case "$1" in small) echo qwen3:4b ;; medium) echo gemma3:12b ;; large) echo qwen2.5-coder:14b ;; *) return 1 ;; esac; }
+models_of() { case "$1" in small) echo phi4-mini ;; medium) echo gemma4 gemma3:12b ;; large) echo qwen2.5-coder:14b ;; *) return 1 ;; esac; }
 say() { echo "$*" >"$STATUS.new" && chmod 0644 "$STATUS.new" && mv -f "$STATUS.new" "$STATUS"; }
 
 remove_ai() {
@@ -55,7 +56,8 @@ yes) ;;
 esac
 
 size=${2:-}
-model="$(model_of "$size")" || { echo "the size is small, medium or large" >&2; exit 2; }
+models="$(models_of "$size")" || { echo "the size is small, medium or large" >&2; exit 2; }
+model=${models%% *}
 mkdir -p /etc/ollie && printf 'SIZE=%s\nMODEL=%s\n' "$size" "$model" >"$CONF"
 chmod 0644 "$CONF"
 
@@ -78,7 +80,14 @@ for _ in $(seq 1 60); do curl -fs http://127.0.0.1:11434/api/version >/dev/null 
 curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 ||
     { say "ERROR Ollama did not start. Restart the computer and open Ollie AI to try again."; exit 1; }
 
-say "2 Downloading Ollie AI's brain ($model)"
-python3 /usr/local/lib/ollie/ai.py --pull "$model" "$STATUS" || exit 1
-say "DONE"
+# The first of the size's models the model library has.
+for model in $models; do
+    printf 'SIZE=%s\nMODEL=%s\n' "$size" "$model" >"$CONF"
+    say "2 Downloading Ollie AI's brain ($model)"
+    if python3 /usr/local/lib/ollie/ai.py --pull "$model" "$STATUS"; then
+        say "DONE"
+        exit 0
+    fi
+done
+exit 1
 exit 0

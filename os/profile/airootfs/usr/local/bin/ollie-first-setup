@@ -69,7 +69,7 @@ No takes it off this computer." 2>/dev/null
         return 0
     fi
     ((mem >= 8)) && args+=(small "Small: quick (2.5 GB download)" "$( ((mem < 12)) && echo on || echo off)")
-    ((mem >= 12)) && args+=(medium "Medium: smarter, great at explaining (8.1 GB download)" "$( ((mem >= 12 && mem < 16)) && echo on || echo off)")
+    ((mem >= 12)) && args+=(medium "Medium: smarter, great at explaining (about 8 GB download)" "$( ((mem >= 12 && mem < 16)) && echo on || echo off)")
     ((mem >= 16)) && args+=(large "Large: the smartest, best at building apps (9 GB download)" "$( ((mem >= 16)) && echo on || echo off)")
     if ((${#args[@]} == 0)); then
         kdialog --title "Ollie AI" --sorry "Ollie AI needs a computer with at least 8 GB of memory, and this one has $mem GB. Ollie AI is taken off." 2>/dev/null
