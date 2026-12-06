@@ -50,7 +50,8 @@ NO_TOOLS = ("gemma",)  # Gemma 3 and 4
 SYSTEM_NO_TOOLS = """
 How you use files and make apps (you have no tools, so you do it like this):
 - To look at the person's files, answer with ONLY one line and nothing else: "LIST: folder" (like LIST: Documents), "FIND: name" or "READ: path" (like READ: Documents/story.txt). You will be told what is there, then you answer the person.
-- To make an app or game, write the whole app as ONE complete HTML file inside a single ```html code block. It is saved, put in the apps menu and opened by itself. After the code, say in one or two sentences what it does."""
+- To make an app or game, write the whole app as ONE complete HTML file inside a single ```html code block. It is saved, put in the apps menu and opened by itself. After the code, say in one or two sentences what it does.
+- If what the person wants is not clear (like what kind of game, which file, or what it should look like), first answer with ONLY one line: "ASK: your short question | choice 1 | choice 2 | choice 3" (2 to 4 short choices). Their answer comes next. Only ask when it really helps; never ask for personal information."""
 
 SYSTEM = """You are Ollie AI, the helper built into Ollie OS, a computer system for kids made by a kid.
 You run on this computer itself, not on the internet.
@@ -63,6 +64,7 @@ Things you can do with your tools:
 - list_files, find_files and read_file: look at the person's files when they ask (their Desktop, Documents, Downloads, Pictures and other folders).
 - make_app: build a small app or game as ONE complete HTML file (HTML, CSS and JavaScript together, no internet needed, big buttons, bright colours, fun to use). It is saved, added to the apps menu and opened. Use it whenever someone asks you to make, build or code an app, game, tool or page.
 - open_app: open an app you made before. list_apps: see them.
+- ask_person: if what the person wants is not clear (like what kind of game, which file, or what it should look like), ask ONE short question first, with 2 to 4 short choices; their answer comes back. Only ask when it really helps; never ask for personal information.
 When you make an app, write all of its code in the make_app call, then tell the person in one or two sentences what it does and how to play."""
 
 TOOLS = [
@@ -78,6 +80,9 @@ TOOLS = [
         "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}},
     {"type": "function", "function": {"name": "list_apps", "description": "List the apps made before.",
         "parameters": {"type": "object", "properties": {}}}},
+    {"type": "function", "function": {"name": "ask_person", "description": "Ask the person one short question when what they want is not clear, with 2 to 4 short choices. Returns their answer.",
+        "parameters": {"type": "object", "properties": {"question": {"type": "string"}, "choices": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 short choices, like ['Space', 'Jungle', 'Under the sea']."}},
+                       "required": ["question"]}}},
 ]
 
 
@@ -596,6 +601,9 @@ class Chat:
         self.busy = False
         self.stop = False
         self.usb = {}
+        self.doing, self.doing_since = "", 0   # what it is doing now (shown with how long), while busy
+        self.question = None                    # a question it asks the person: {text, choices}
+        self.answered, self.reply = threading.Event(), ""
         self.started = time.strftime("%Y-%m-%d %H-%M")
         self.refresh_status()
         self.write()
@@ -845,7 +853,7 @@ class Chat:
         if not hasattr(self, "mem"):
             self.refresh_status()
         with self.lock:
-            st = {"status": self.status, "note": self.note, "busy": self.busy, "model": getattr(self, "model", ""),
+            st = {"status": self.status, "note": self.note, "busy": self.busy, "doing": self.doing, "doing_since": self.doing_since, "question": self.question, "model": getattr(self, "model", ""),
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
                   "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {}),
                   "team": self.teammate()[0], "others": getattr(self, "others", []), "found": getattr(self, "found", []),
@@ -886,6 +894,31 @@ class Chat:
         self.write()
         threading.Thread(target=self.answer, daemon=True).start()
 
+    def do(self, what):
+        """What Ollie AI is doing now (the window shows it, with the seconds since)."""
+        if what != self.doing:
+            self.doing, self.doing_since = what, int(time.time() * 1000)
+            self.write()
+
+    def ask_person(self, who, text, choices):
+        """A question to the person (with buttons for the choices); waits for the answer."""
+        choices = [str(c).strip()[:60] for c in (choices or []) if str(c).strip()][:4]
+        with self.lock:
+            self.messages.append({"role": "assistant", "text": text.strip() or "Can you tell me more?", "who": who, "asks": True})
+            self.question = {"text": text.strip(), "choices": choices}
+            self.answered.clear()
+        self.do("Waiting for your answer")
+        while not self.answered.wait(0.3):
+            if self.stop:
+                with self.lock:
+                    self.question = None
+                return ""
+        with self.lock:
+            self.question = None
+            self.messages.append({"role": "user", "text": self.reply})
+        self.write()
+        return self.reply
+
     def answer(self):
         try:
             question = self.history[-1]["content"]
@@ -901,6 +934,7 @@ class Chat:
                     ask += "\n\nYour teammate made the app \u201c%s\u201d. Its code:\n```html\n%s\n```" % (made[0], made[1][:12000])
                 ok = tools_ok_for(tmodel)
                 history = [{"role": "system", "content": TEAM + (TEAM_TOOLS if ok else TEAM_NO_TOOLS)}, {"role": "user", "content": ask}]
+                self.do("The teammate is checking the answer")
                 _, ttext = self.turn(tmodel, history, (tsize.capitalize() if tsize in SIZES else tsize) + " (teammate)", ok)
                 if ttext:
                     self.history.append({"role": "assistant", "content": "(My teammate, the %s brain, added:) %s" % (tsize, ttext)})
@@ -908,7 +942,7 @@ class Chat:
             with self.lock:
                 self.messages.append({"role": "assistant", "text": "Oops, something went wrong: %s" % e})
         with self.lock:
-            self.busy = False
+            self.busy, self.doing, self.question = False, "", None
             # (Empty answers are not shown.)
             self.messages = [m for m in self.messages if m["text"].strip() or m.get("app")]
         self.save()
@@ -918,7 +952,9 @@ class Chat:
         """One brain answers (using tools, in rounds), shown as messages from WHO.
         Returns (the app it made: (name, html) or None, its answer's text)."""
         made, text = None, ""
-        for _ in range(6):  # each round: the model talks, or uses tools and goes on
+        for _ in range(8):  # each round: the model talks, asks, or uses tools and goes on
+            if self.stop:
+                break
             with self.lock:
                 self.messages.append({"role": "assistant", "text": "", "who": who})
                 shown = self.messages[-1]
@@ -928,6 +964,16 @@ class Chat:
             history.append({"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})})
             if not calls and not tools_ok:
                 # A model without tools asks for files with one line.
+                q = re.fullmatch(r"\s*ASK:\s*(.+?)\s*", content, re.S)
+                if q:
+                    bits = [b.strip() for b in q.group(1).split("|")]
+                    with self.lock:
+                        self.messages.remove(shown)
+                    reply = self.ask_person(who, bits[0], bits[1:])
+                    if self.stop:
+                        break
+                    history.append({"role": "user", "content": reply})
+                    continue
                 m = re.fullmatch(r"\s*(LIST|FIND|READ):\s*(.*?)\s*", content)
                 if m:
                     kind, what = m.group(1), m.group(2)
@@ -950,6 +996,17 @@ class Chat:
                         args = json.loads(args)
                     except ValueError:
                         args = {}
+                self.do({"make_app": "Saving and opening the app \u201c%s\u201d" % slug(args.get("name", "")), "open_app": "Opening an app",
+                         "read_file": "Reading %s" % args.get("path", ""), "list_files": "Looking in %s" % (args.get("folder") or "your home folder"),
+                         "find_files": "Looking for \u201c%s\u201d" % args.get("name", ""), "list_apps": "Looking at the apps"}.get(fn.get("name"), "Working"))
+                if fn.get("name") == "ask_person":
+                    with self.lock:
+                        if not shown["text"].strip():
+                            self.messages.remove(shown)
+                    reply = self.ask_person(who, args.get("question", ""), args.get("choices"))
+                    history.append({"role": "tool", "content": "The person answered: " + (reply or "(nothing)")})
+                    shown = {"text": ""}  # (its bubble is gone: the next words get a new one)
+                    continue
                 result = run_tool(fn.get("name", ""), args)
                 if fn.get("name") == "make_app":
                     made = (slug(args.get("name", "")), args.get("html", ""))
@@ -980,11 +1037,12 @@ class Chat:
         body = chat_body(model, history, tools_ok)
         # While waiting for the first word: what it is doing.
         mem = loaded()
+        who_name = (self.size.capitalize() if model == self.model and self.size in SIZES else model)
+        ready = mem is None or any(n == model or n == model + ":latest" for n in mem)
         if not shown["text"]:
             with self.lock:
-                shown["text"] = ("*Reading your question\u2026*" if mem is None or any(n == model or n == model + ":latest" for n in mem)
-                                 else "*Loading the brain into memory (once; it can take a minute)\u2026*")
-            self.write()
+                shown["text"] = ("*Reading your question\u2026*" if ready else "*Loading the brain into memory (once; it can take a minute)\u2026*")
+        self.do(("Reading" if ready else "Loading %s into memory, then reading" % who_name) + (" your question" if model == self.model else " the answer"))
         waiting = shown["text"]
         req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
         content, calls, last_write = "", [], 0.0
@@ -1001,12 +1059,17 @@ class Chat:
                 if msg.get("thinking") and not content and shown["text"] in ("", waiting):
                     with self.lock:
                         shown["text"] = "*Thinking it over\u2026*"
-                    self.write()
+                    self.do("Thinking it over")
                 if msg.get("content"):
                     content += msg["content"]
+                    if re.match(r"\s*(ASK|LIST|FIND|READ):", content):
+                        continue  # (a question or a look at files: not shown as it is written)
                     with self.lock:
                         shown["text"] = clean(re.sub(r"<think>.*?(</think>|$)", "", content, flags=re.S).strip())
                     if time.time() - last_write > 0.12:
+                        code = re.search(r"```html(.*)$", content, re.S)
+                        self.do("Writing the app's code (%d lines)" % code.group(1).count("\n") if code and "```" not in code.group(1)
+                                else "Writing the answer")
                         self.write()
                         last_write = time.time()
                 calls += msg.get("tool_calls") or []
@@ -1061,6 +1124,11 @@ def main():
             chat.new()
         elif cmd == "stop":
             chat.stop = True
+        elif cmd == "answer" and chat.question is not None:
+            # The person's answer to Ollie AI's question (typed, or a choice pressed).
+            chat.reply = (json.loads(rest) if rest.startswith('"') else rest).strip()[:500]
+            if chat.reply:
+                chat.answered.set()
         elif cmd == "app" and rest.isdigit():
             m = chat.messages[int(rest)] if int(rest) < len(chat.messages) else None
             if m and m.get("app"):

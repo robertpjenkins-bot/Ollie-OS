@@ -12,7 +12,9 @@
 // Ollama has, found each time it opens) | add PATH (a .gguf model file found
 // in Downloads or Ollie AI/Brains) | effort fast|balanced|smart (Speed:
 // Fastest, Balanced or Smartest) | usb-copy DEV | usb-move DEV (every brain
-// onto a USB drive; moving frees the space here) | usb-ok.
+// onto a USB drive; moving frees the space here) | usb-ok | answer "TEXT"
+// (the person's answer to a question Ollie AI asked: st.question {text, choices}).
+// While busy, st.doing says what it is doing (since st.doing_since, in ms).
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -72,11 +74,19 @@ Window {
 
     function send() {
         const t = input.text.trim();
-        if (!t || st.busy)
+        if (!t)
             return;
-        say("ask " + JSON.stringify(t));
+        if (st.question)          // an answer to its question
+            say("answer " + JSON.stringify(t));
+        else if (!st.busy)
+            say("ask " + JSON.stringify(t));
+        else
+            return;
         input.text = "";
     }
+    // (For "… 12 s": the seconds it has been doing it.)
+    property double now: Date.now()
+    Timer { interval: 1000; running: win.st.busy; repeat: true; onTriggered: win.now = Date.now() }
 
     Shortcut { sequence: "Escape"; onActivated: win.say("quit") }
 
@@ -460,6 +470,8 @@ Window {
                         height: words.implicitHeight + 18
                         radius: 14
                         color: mine ? win.teal : win.bubble
+                        border.color: modelData.asks ? "#FFD36B" : "transparent"
+                        border.width: 2
                         Text {
                             id: words
                             x: 12; y: 9
@@ -482,6 +494,33 @@ Window {
             }
             Item { visible: win.st.status === "notsetup" || win.st.status === "noserver"; Layout.fillHeight: true }
 
+            // --- What it is doing now (and for how long) ---
+            RowLayout {
+                visible: win.st.status === "ready" && !win.showBrains && win.st.busy && !!win.st.doing
+                Layout.fillWidth: true
+                spacing: 8
+                BusyIndicator { running: parent.visible && !win.st.question; visible: !win.st.question; Layout.preferredWidth: 26; Layout.preferredHeight: 26 }
+                Label {
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.st.question ? "#FFD36B" : win.dim; font.pixelSize: 14
+                    text: (win.st.doing || "") + (win.st.question ? ": press an answer or type one" : "\u2026") + "  \u00b7 " + Math.max(0, Math.round((win.now - (win.st.doing_since || win.now)) / 1000)) + " s"
+                }
+            }
+            // --- Its question: an answer to press ---
+            Flow {
+                visible: win.st.status === "ready" && !win.showBrains && !!win.st.question && (win.st.question.choices || []).length > 0
+                Layout.fillWidth: true
+                spacing: 8
+                Repeater {
+                    model: win.st.question ? win.st.question.choices : []
+                    delegate: Button {
+                        required property var modelData
+                        text: modelData
+                        highlighted: true
+                        onClicked: win.say("answer " + JSON.stringify(modelData))
+                    }
+                }
+            }
+
             // --- Typing ---
             RowLayout {
                 visible: win.st.status === "ready" && !win.showBrains
@@ -494,7 +533,7 @@ Window {
                     Layout.preferredHeight: Math.min(140, Math.max(46, input.implicitHeight))
                     TextArea {
                         id: input
-                        placeholderText: win.st.busy ? "Ollie AI is thinking…" : "Ask Ollie AI…"
+                        placeholderText: win.st.question ? "Type your answer\u2026" : win.st.busy ? "Ollie AI is working\u2026" : "Ask Ollie AI\u2026"
                         wrapMode: TextEdit.Wrap
                         font.pixelSize: 16
                         focus: true
@@ -503,9 +542,10 @@ Window {
                     }
                 }
                 Button {
-                    text: win.st.busy ? "Stop" : "Send"
-                    highlighted: !win.st.busy
-                    onClicked: win.st.busy ? win.say("stop") : win.send()
+                    readonly property bool sending: !win.st.busy || (!!win.st.question && input.text.trim() !== "")
+                    text: sending ? "Send" : "Stop"
+                    highlighted: sending
+                    onClicked: sending ? win.send() : win.say("stop")
                 }
             }
         }
