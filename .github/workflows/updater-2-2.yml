@@ -1,0 +1,26 @@
+name: Put the newest updaters on Ollie OS 2.2
+
+# One time: downloads/Ollie-OS-Latest-Updater-x86_64.AppImage and
+# downloads/Ollie-AI-Updater-x86_64.AppImage onto the release "Ollie OS 2.2"
+# (no tag is made). Runs when .github/updater-2-2.txt is pushed.
+on:
+  push:
+    branches: ["claude/fervent-gates-cs7smv"]
+    paths: [".github/updater-2-2.txt"]
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Upload them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          gh release upload ollieosv2.2 --clobber downloads/Ollie-OS-Latest-Updater-x86_64.AppImage downloads/Ollie-AI-Updater-x86_64.AppImage
+          gh release view ollieosv2.2 --json assets -q '.assets[] | .name + " " + (.size|tostring) + " " + .updatedAt'
