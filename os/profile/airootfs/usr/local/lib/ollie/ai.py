@@ -225,29 +225,39 @@ def pull(model, status):
             f.write(t + "\n")
         os.chmod(tmp, 0o644)
         os.replace(tmp, status)
-    req = urllib.request.Request(API + "/api/pull", data=json.dumps({"model": model, "stream": True}).encode(),
-                                 headers={"Content-Type": "application/json"})
-    last = -1
-    try:
-        with urllib.request.urlopen(req, timeout=600) as r:
-            for line in r:
-                if not line.strip():
-                    continue
-                d = json.loads(line)
-                if d.get("error"):
-                    say("ERROR The download stopped (%s). Open Ollie AI to try again." % d["error"])
-                    return 1
-                if d.get("total") and d.get("completed") is not None:
-                    pct = int(d["completed"] * 100 / d["total"])
-                    if pct != last:
-                        last = pct
-                        say("%d Downloading Ollie AI's brain: %d%% of %.1f GB" % (max(3, pct), pct, d["total"] / 1e9))
-                elif d.get("status") == "success":
-                    return 0
-    except Exception as e:
-        say("ERROR The download stopped (%s). Is the internet connected? Open Ollie AI to try again." % e)
-        return 1
-    return 0
+    # The internet not there yet (Wi-Fi still connecting at the first start) or
+    # gone for a moment: it waits and goes on where it stopped, for up to
+    # about 20 minutes. A model the library does not have fails at once.
+    last, problem = -1, ""
+    for attempt in range(40):
+        if attempt:
+            say("%d Waiting for the internet to download Ollie AI's brain (try %d)..." % (max(3, last), attempt + 1))
+            time.sleep(30)
+        req = urllib.request.Request(API + "/api/pull", data=json.dumps({"model": model, "stream": True}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=600) as r:
+                for line in r:
+                    if not line.strip():
+                        continue
+                    d = json.loads(line)
+                    if d.get("error"):
+                        raise RuntimeError(d["error"])
+                    if d.get("total") and d.get("completed") is not None:
+                        pct = int(d["completed"] * 100 / d["total"])
+                        if pct != last:
+                            last = pct
+                            say("%d Downloading Ollie AI's brain: %d%% of %.1f GB" % (max(3, pct), pct, d["total"] / 1e9))
+                    elif d.get("status") == "success":
+                        return 0
+        except Exception as e:
+            problem = str(e)
+            if re.search(r"file does not exist|not found|manifest unknown", problem, re.I):
+                say("ERROR Ollie AI's brain (%s) is not in the model library." % model)
+                return 1
+            continue
+    say("ERROR The download could not finish (%s). Is the internet connected? Press Try again." % problem)
+    return 1
 
 
 # --- The chat ----------------------------------------------------------------------
@@ -491,6 +501,14 @@ def main():
                 save_app(title.group(1).strip() if title else "My App", m["app"])
         elif cmd == "folder":
             subprocess.Popen(["dolphin", FOLDER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        elif cmd == "retry":
+            size = chat.conf().get("SIZE", "")
+            if size in SIZES:
+                subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--no-block", "--unit=ollie-ai-setup-%d" % os.getpid(),
+                                "/usr/local/bin/ollie-ai-setup", "yes", size], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(1)
+                chat.refresh_status()
+                chat.write()
         elif cmd == "setup" and rest in SIZES:
             subprocess.run(["sudo", "-n", "systemd-run", "--quiet", "--no-block", "--unit=ollie-ai-setup-%d" % os.getpid(),
                             "/usr/local/bin/ollie-ai-setup", "yes", rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

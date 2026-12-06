@@ -61,10 +61,15 @@ model=${models%% *}
 mkdir -p /etc/ollie && printf 'SIZE=%s\nMODEL=%s\n' "$size" "$model" >"$CONF"
 chmod 0644 "$CONF"
 
+# The internet first (at the first start Wi-Fi may still be connecting): up to
+# 5 minutes for a connection, and for the model library's name to be found.
+say "0 Waiting for the internet"
+nm-online -q -t 300 2>/dev/null
+for _ in $(seq 1 60); do getent hosts registry.ollama.ai >/dev/null 2>&1 && break; sleep 5; done
 say "0 Getting Ollama, the program that runs Ollie AI"
 # (Not on the ISO, to keep it small: downloaded now, with fresh package lists.)
 pacman -Q ollama >/dev/null 2>&1 || pacman -Sy --needed --noconfirm archlinux-keyring ollama >/dev/null 2>&1 ||
-    { say "ERROR Ollama could not be installed. Is the internet connected? Open Ollie AI to try again."; exit 1; }
+    { say "ERROR Ollama could not be installed. Is the internet connected? Press Try again."; exit 1; }
 # With the graphics chip, when there is a version of Ollama for it (much
 # quicker answers); without, the processor does it.
 gpu="$(lspci 2>/dev/null | grep -iE 'vga|3d|display')"
@@ -79,7 +84,7 @@ fi
 systemctl enable --now ollama.service >/dev/null 2>&1
 for _ in $(seq 1 60); do curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 && break; sleep 1; done
 curl -fs http://127.0.0.1:11434/api/version >/dev/null 2>&1 ||
-    { say "ERROR Ollama did not start. Restart the computer and open Ollie AI to try again."; exit 1; }
+    { say "ERROR Ollama did not start. Press Try again (or restart the computer first)."; exit 1; }
 
 # The first of the size's models the model library has.
 for model in $models; do

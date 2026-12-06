@@ -134,6 +134,12 @@ Window {
                         : win.st.status === "error" ? win.st.note
                         : "Ollie AI is starting…"
                 }
+                Button {
+                    visible: win.st.status === "error"
+                    text: "Try again"
+                    highlighted: true
+                    onClicked: win.say("retry")
+                }
                 ProgressBar {
                     Layout.fillWidth: true
                     visible: win.st.status === "downloading"
