@@ -155,6 +155,8 @@ def chat_body(model, history, tools_ok):
         body["messages"] = [{"role": "system", "content": history[0]["content"] + FAST_NOTE}] + history[1:]
     if tools_ok:
         body["tools"] = TOOLS
+    if cpu_only(model):
+        body["options"]["num_gpu"] = 0  # (on the processor only)
     # Thinking out loud first (Gemma 4, Qwen 3...): only on Smartest. It is
     # what makes them slow. (Only models that can think take "think".)
     caps = caps_of(model)
@@ -192,6 +194,54 @@ def ollama_up(wait=60):
         except Exception:
             time.sleep(1)
     return False
+
+
+# Brains that kept stopping on the graphics chip: they run on the processor
+# (slower, but steady). One name a line.
+CPU_FILE = os.path.join(HOME, ".config/ollie/ai-processor-only")
+
+
+def cpu_only(model):
+    try:
+        return model in open(CPU_FILE).read().split()
+    except OSError:
+        return False
+
+
+def set_cpu_only(model):
+    os.makedirs(os.path.dirname(CPU_FILE), exist_ok=True)
+    with open(CPU_FILE, "a") as f:
+        f.write(model + "\n")
+
+
+_gpu = []
+
+
+def gpu_ollama():
+    """Is Ollama's graphics-chip version installed (Vulkan, CUDA or ROCm)?"""
+    if not _gpu:
+        _gpu.append(any(subprocess.run(["pacman", "-Q", p], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+                        for p in ("ollama-vulkan", "ollama-cuda", "ollama-rocm")))
+    return _gpu[0]
+
+
+def ollama_reason():
+    """Why Ollama stopped, from its own log (and the system's, if it ran out of
+    memory): one short line. The last part of its log goes in Ollie AI/Ollama log.txt."""
+    log = subprocess.run(["sudo", "-n", "journalctl", "-u", "ollama", "-n", "150", "--no-pager", "-o", "cat"],
+                         capture_output=True, text=True, timeout=30).stdout
+    kern = subprocess.run(["sudo", "-n", "journalctl", "-k", "-n", "300", "--no-pager", "-o", "cat", "--since", "-15min"],
+                          capture_output=True, text=True, timeout=30).stdout
+    try:
+        with open(os.path.join(FOLDER, "Ollama log.txt"), "w", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n\n" + log + "\n--- system (out of memory?) ---\n" +
+                    "\n".join(l for l in kern.splitlines() if re.search(r"out of memory|oom|killed process", l, re.I)))
+    except OSError:
+        pass
+    if re.search(r"Out of memory: Killed process \d+ \((ollama|llama)", kern, re.I):
+        return "the computer ran out of memory, so the system stopped it"
+    hits = [l for l in log.splitlines() if re.search(r"out of memory|oom|cudaMalloc|vk::|vulkan.*(error|fail)|panic|signal|terminated|exit status|error", l, re.I)]
+    return re.sub(r"\s+", " ", hits[-1])[-200:] if hits else ""
 
 
 class BrainStopped(Exception):
@@ -1107,34 +1157,50 @@ class Chat:
         if not shown["text"]:
             with self.lock:
                 shown["text"] = ("*Reading your question\u2026*" if ready else "*Loading the brain into memory (once; it can take a minute)\u2026*")
-        self.do(("Reading" if ready else "Loading %s into memory, then reading" % who_name) + (" your question" if model == self.model else " the answer"))
+        need = next((SIZES[k][2] + 1.5 for k in SIZES if model in CANDIDATES[k]), 0)  # (the brain, and its chat memory)
+        free = free_gb()
+        self.do(("Reading" if ready else "Loading %s into memory (%s%.1f GB free), then reading" % (who_name, "needs about %.0f GB; " % need if need else "", free))
+                + (" your question" if model == self.model else " the answer")
+                + (". Not much memory is free: close other apps if it stops" if not ready and need and free < need else ""))
         waiting = shown["text"]
         # (If the brain is being loaded early right now: wait for it, not load it twice.)
         with OLLAMA_BUSY:
             pass
         content, calls = "", []
-        for attempt in range(3):
+        attempt = 0
+        while True:
             try:
                 content, calls = self.stream_once(shown, model, body, waiting)
                 break
             except (ConnectionError, http.client.HTTPException, urllib.error.URLError, TimeoutError) as e:
-                # Ollama stopped or dropped the connection (often: not enough
-                # memory for the brain). Before any words: start it again, try again.
-                if self.stop or shown["text"] not in ("", waiting) or attempt == 2:
+                # Ollama stopped or dropped the connection: the brain ran out of
+                # memory, or Ollama's graphics-chip version crashed. Before any
+                # words: start Ollama again and try again; then try the brain
+                # on the processor (remembered: it is steady there).
+                attempt += 1
+                gpu_next = attempt == 2 and gpu_ollama() and not cpu_only(model)
+                if self.stop or shown["text"] not in ("", waiting) or (attempt >= 2 and not gpu_next):
                     detail = ""
                     if isinstance(e, urllib.error.HTTPError):
                         try:
                             detail = json.loads(e.read() or b"{}").get("error", "")
                         except Exception:
                             pass
+                    why = detail or ollama_reason() or str(e)
                     with self.lock:
                         if shown["text"] == waiting:
                             shown["text"] = ""
-                    raise BrainStopped("The %s brain stopped before it finished answering%s. This usually means the computer ran out of "
-                                       "memory for it (it has %.1f GB free now). Close other apps (like Firefox), press \u26a1 Fastest, "
-                                       "or use a smaller brain (Medium or Small) in Brains, then ask again."
-                                       % (who_name, " (%s)" % detail if detail else "", free_gb()))
-                self.do("Ollama stopped before answering; trying again (%d of 2)" % (attempt + 1))
+                    raise BrainStopped("The %s brain stopped before it finished answering. Ollama said: \u201c%s\u201d.\n\n"
+                                       "This computer has %.1f GB of memory free now. Close other apps (like Firefox), press "
+                                       "\u26a1 Fastest, or use a smaller brain (Medium or Small) in Brains, then ask again. "
+                                       "(Ollama's log is in the Ollie AI folder: \u201cOllama log.txt\u201d.)"
+                                       % (who_name, why, free_gb()))
+                if gpu_next:
+                    set_cpu_only(model)
+                    body = chat_body(model, history, tools_ok)
+                    self.do("%s kept stopping on the graphics chip: trying it on the processor (slower, but steady)" % who_name)
+                else:
+                    self.do("Ollama stopped before answering; starting it again and trying again")
                 if not ollama_up(5):
                     subprocess.run(["sudo", "-n", "systemctl", "restart", "ollama"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
                     ollama_up(60)
@@ -1190,6 +1256,8 @@ def main():
         if sys.argv[1] == "--scan":
             scan()
         return
+    # Ollama's settings for this computer (less memory per brain), once.
+    subprocess.run(["sudo", "-n", "/usr/local/bin/ollie-ai-setup", "tune"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
     chat = Chat()
     if chat.status == "ready":  # (loading the brain now: the first answer comes sooner)
         chat.warm()

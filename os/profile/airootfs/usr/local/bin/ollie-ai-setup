@@ -12,6 +12,9 @@
 #   ollie-ai-setup use-model NAME     use another model Ollama has (one pulled
 #                                     by hand, or added from a .gguf file)
 #   ollie-ai-setup remove-model NAME  delete such a model
+#   ollie-ai-setup tune         Ollama's settings for this computer (less memory per
+#                               brain: one answer at a time, a smaller chat memory;
+#                               brains kept loaded an hour); restarts it if they changed
 #   ollie-ai-setup no           take Ollie AI away (it is deleted)
 #   ollie-ai-setup --again      "no" again, at each start of a USB drive that
 #                               does not keep changes, and after updaters
@@ -48,12 +51,26 @@ downloaded() { # downloaded SIZE
     return 1
 }
 
+# Ollama's settings (a systemd drop-in): one answer at a time (each answer at
+# once would need its own chat memory), flash attention and a chat memory of
+# 8-bit numbers (half the memory), brains kept loaded for an hour.
+readonly TUNE=/etc/systemd/system/ollama.service.d/ollie.conf
+tune() {
+    local want
+    want=$'[Service]\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_FLASH_ATTENTION=1"\nEnvironment="OLLAMA_KV_CACHE_TYPE=q8_0"\nEnvironment="OLLAMA_KEEP_ALIVE=60m"'
+    [[ "$(cat "$TUNE" 2>/dev/null)" == "$want" ]] && return 0
+    mkdir -p "${TUNE%/*}" && printf '%s\n' "$want" >"$TUNE"
+    systemctl daemon-reload
+    systemctl is-active -q ollama.service && systemctl restart ollama.service
+    return 0
+}
+
 remove_ai() {
     systemctl disable --now ollama.service >/dev/null 2>&1
     local have=() p
     for p in ollama ollama-vulkan ollama-cuda ollama-rocm; do pacman -Q "$p" >/dev/null 2>&1 && have+=("$p"); done
     ((${#have[@]})) && pacman -Rns --noconfirm "${have[@]}" >/dev/null 2>&1
-    rm -rf /var/lib/ollama
+    rm -rf /var/lib/ollama "${TUNE%/*}"
     rm -f /usr/local/bin/ollie-ai /usr/local/lib/ollie/ai.py /usr/local/share/ollie/ai.qml \
         /usr/share/applications/ollie-ai.desktop /usr/share/kglobalaccel/ollie-ai.desktop \
         /etc/xdg/autostart/ollie-ai-folder.desktop /usr/share/icons/hicolor/*/apps/ollie-ai.{png,svg}
@@ -87,6 +104,7 @@ ollama_ready() {
             yes | timeout 900 pacman -S --needed "$extra" >/dev/null 2>&1 || true
         fi
     fi
+    tune
     systemctl enable --now ollama.service >/dev/null 2>&1
     local _
     for _ in $(seq 1 60); do curl -fs "$API/api/version" >/dev/null 2>&1 && return 0; sleep 1; done
@@ -149,6 +167,9 @@ remove)
     for model in $(models_of "${2:-}"); do curl -fs -X DELETE "$API/api/delete" -d "{\"model\":\"$model\"}" >/dev/null 2>&1; done
     if [[ "$(setting SIZE)" == "${2:-}" ]]; then printf 'ON=1\n' >"$CONF"; fi
     ;;
+tune)
+    pacman -Q ollama >/dev/null 2>&1 && tune
+    ;;
 use-model | remove-model)
     model=${2:-}
     [[ $model =~ ^[A-Za-z0-9_.:/-]{1,80}$ ]] || { echo "not a model name" >&2; exit 2; }
@@ -162,7 +183,7 @@ use-model | remove-model)
     fi
     ;;
 *)
-    echo "usage: ollie-ai-setup yes [SIZE] | get SIZE | use SIZE | remove SIZE | use-model NAME | remove-model NAME | no | --again" >&2
+    echo "usage: ollie-ai-setup yes [SIZE] | get SIZE | use SIZE | remove SIZE | use-model NAME | remove-model NAME | tune | no | --again" >&2
     exit 2
     ;;
 esac
