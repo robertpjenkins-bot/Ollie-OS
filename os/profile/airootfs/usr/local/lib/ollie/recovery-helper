@@ -177,6 +177,8 @@ copy() { # copy PATH...: from the running system into the new one, if there
 }
 copy /etc/fstab /etc/mkinitcpio.d/linux.preset /etc/systemd/system/emergency.service.d /etc/systemd/system/rescue.service.d
 for f in /etc/mkinitcpio.conf.d/*; do [[ $f == */archiso.conf ]] || copy "$f"; done
+# (Mounting by name only: the new home is a new subvolume with a new ID.)
+sed -i -E 's/,subvolid=[0-9]+//; s/subvolid=[0-9]+,//' "$new/etc/fstab" 2>/dev/null
 # The computer's name and time zone. (The language is asked at the first start.)
 copy /etc/hostname /etc/localtime /etc/adjtime
 
@@ -299,6 +301,10 @@ if [[ $mode == fresh || $mode == keep ]]; then
         cp -a "$R/top/@/home/." "$R/top/@home/" 2>/dev/null
     find "$R/top/@/home" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null
     [[ $mode == keep && -d "$R/top/@home-old-$stamp" ]] && keep_personal "$R/top/@home-old-$stamp" "$R/top/@home/.ollie-kept"
+    # "Ollie OS (before the update)" on the start-up menu starts the old one
+    # with its own home folders, not the new home.
+    [[ -f "$R/top/$aside/etc/fstab" && -d "$R/top/@home-old-$stamp" ]] &&
+        sed -i -E "s#subvol=/?@home([,[:space:]]|\$)#subvol=/@home-old-$stamp\1#" "$R/top/$aside/etc/fstab"
 fi
 sync
 p 100 "Done"

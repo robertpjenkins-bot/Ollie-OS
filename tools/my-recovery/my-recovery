@@ -83,7 +83,10 @@ echo "  ${green}It is whole.$reset"
 
 say "Putting the new Ollie OS on, keeping your files, apps and Firefox logins (5 to 15 minutes)"
 echo "  Don't turn the computer off."
-progress="$(mktemp)"
+# The helper (root) writes how it goes here: a root file in /run, which this
+# reads. (Root may not write into a person's file in /tmp: fs.protected_regular.)
+progress=/run/ollie-my-recovery.progress
+sudo -n install -m 0644 /dev/null "$progress" || die "could not start Recovery Mode's helper."
 sudo -n bash "$helper" keep "$iso" "$progress" >/dev/null 2>&1 &
 pid=$!
 last=""
@@ -101,7 +104,7 @@ while kill -0 "$pid" 2>/dev/null; do show; sleep 2; done
 wait "$pid"
 show
 result="$(grep -E '^(DONE|ERROR|NOTOLLIE)' "$progress" | tail -n 1)"
-rm -f "$progress"
+sudo -n rm -f "$progress"
 case "$result" in
 DONE) ;;
 NOTOLLIE) die "$name is not an Ollie OS file." ;;

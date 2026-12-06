@@ -52,7 +52,7 @@ bring_kept() { # bring_kept NAME
             [[ -d $KEPT/$n ]] || continue
             [[ -z $who || $who == ollie ]] && who=$n
             [[ $n != ollie ]] && break
-        done <"$KEPT/order"
+        done < <(cat "$KEPT/order" 2>/dev/null)
     fi
     [[ -n $who ]] || return 0
     cp -a --reflink=auto "$KEPT/$who/." "$home/" || true
