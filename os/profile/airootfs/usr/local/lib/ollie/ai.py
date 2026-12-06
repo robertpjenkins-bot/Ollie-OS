@@ -148,12 +148,51 @@ def effort():
     return e if e in EFFORTS else "fast"
 
 
+_sizes = {}
+
+
+def model_gb(model):
+    """How big the brain is (GB, from Ollama's list), or 0."""
+    if model not in _sizes:
+        try:
+            with urllib.request.urlopen(API + "/api/tags", timeout=3) as r:
+                for m in json.load(r).get("models", []):
+                    _sizes[m.get("name", "")] = m.get("size", 0) / 1e9
+        except Exception:
+            return 0
+    return _sizes.get(model) or _sizes.get(model + ":latest") or 0
+
+
+def total_gb():
+    try:
+        return int(next(l for l in open("/proc/meminfo") if l.startswith("MemTotal")).split()[1]) / 1048576
+    except Exception:
+        return 16.0
+
+
+def chat_memory(model):
+    """The chat memory (tokens) this brain gets: what the Speed asks for, but
+    never more than fits beside the brain in this computer's RAM (with room
+    for Ollie OS and an app or two). Too much made Ollama run out of memory
+    and stop (Large on Smartest needed 12 to 15 GB). It only depends on the
+    computer and the brain, so it doesn't change between answers."""
+    want = EFFORTS[effort()]
+    gb = model_gb(model)
+    if not gb:
+        return want
+    # Chat memory per 1000 tokens (8-bit), bigger for bigger brains.
+    per_k = 0.12 if gb >= 7 else 0.07 if gb >= 3.5 else 0.05
+    room = total_gb() * 0.72 - gb - 1.2
+    fits = int(room / per_k) * 1024 if room > 0 else 2048
+    return max(2048, min(want, fits // 1024 * 1024))
+
+
 def chat_body(model, history, tools_ok):
     """What Ollie AI sends Ollama for an answer. (Always built the same way, so
     the brain loaded for one answer is the one used for the next: a different
     memory size would make Ollama load it all over again.)"""
     body = {"model": model, "messages": history, "stream": True,
-            "options": {"num_ctx": EFFORTS[effort()], "temperature": 0.6}, "keep_alive": "60m"}
+            "options": {"num_ctx": chat_memory(model), "temperature": 0.6}, "keep_alive": "60m"}
     if effort() == "fast" and history and history[0]["role"] == "system":
         body["messages"] = [{"role": "system", "content": history[0]["content"] + FAST_NOTE}] + history[1:]
     if tools_ok:
