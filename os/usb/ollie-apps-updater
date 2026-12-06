@@ -11,7 +11,8 @@
 #   airootfs/   the files, where they are in Ollie OS's own system image;
 #               a service linked in etc/systemd/system/*.wants is switched on
 #   app.conf    TITLE= (its window title), NAME= (what it adds, for
-#               messages), OPEN= (the program opened afterwards)
+#               messages), OPEN= (the program opened afterwards, maybe with
+#               its options)
 #   after-install (if there) run as root afterwards, from the folder it is in
 #   check       (if there) run as root last: tests that each part works and
 #               fixes what does not, printing OK/FIXED/LATER/PROBLEM lines
@@ -118,6 +119,19 @@ while IFS= read -r -d '' path; do
         ;;
     *) mode=0644 ;;
     esac
+    # A link (a shortcut to another file): made as a link (not copied: what it
+    # points to may not be there yet).
+    if [[ -L $path ]]; then
+        want="$(readlink "$path")"
+        if [[ -L "/$rel" && "$(readlink "/$rel")" == "$want" ]]; then
+            same=$((same + 1))
+            continue
+        fi
+        if [[ -e "/$rel" || -L "/$rel" ]]; then replaced+=("/$rel"); else added+=("/$rel"); fi
+        bar_say "Adding /$rel" "$step"
+        sudo -n mkdir -p "$(dirname "/$rel")" && sudo -n ln -sfn "$want" "/$rel" || failed+=" /$rel"
+        continue
+    fi
     # Programs (in usr/local/bin, or Ollie OS's helpers in usr/local/lib/ollie).
     [[ -f $path && -x $path ]] && mode=0755
     if [[ -f "/$rel" ]] && cmp -s "$path" "/$rel"; then
@@ -198,12 +212,19 @@ report="$tmp/report.txt"
     else
         echo "Done: everything is there now."
     fi
-    [[ -n $OPEN ]] && echo "${OPEN##*/} opens now."
+    [[ -n $OPEN ]] && open_cmd=($OPEN) && echo "${open_cmd[0]##*/} opens now."
 } >"$report"
 if command -v kdialog >/dev/null && [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]]; then
     kdialog --title "$TITLE" --textbox "$report" 720 560
 else
     cat "$report"
 fi
-[[ -n $OPEN && -x $OPEN ]] && exec "$OPEN"
+# Ollie AI open while its files were replaced: started again, so the new one
+# runs (the old one would go on until it was closed).
+if printf '%s\n' "${replaced[@]}" | grep -qE '^/usr/local/(lib/ollie/ai\.py|share/ollie/ai\.qml)$' &&
+    pgrep -u "$UID" -f 'lib/ollie/ai\.py' >/dev/null && [[ $OPEN != /usr/local/bin/ollie-ai* ]]; then
+    setsid /usr/local/bin/ollie-ai --restart >/dev/null 2>&1 &
+fi
+open_cmd=($OPEN)
+[[ -n $OPEN && -x ${open_cmd[0]} ]] && exec "${open_cmd[@]}"
 exit 0

@@ -2,8 +2,15 @@
 # Ollie AI: the chatbot that runs on this computer (ai.py, ai.qml).
 # Windows key + A (/usr/share/kglobalaccel/ollie-ai.desktop) runs this: it
 # opens Ollie AI, or closes it when it is open.
+# ollie-ai --restart: closes it if it is open, then opens it (the newest
+# Ollie AI, after an updater replaced it).
 set -uo pipefail
-if pgrep -u "$UID" -f 'share/ollie/ai\.qml' >/dev/null; then
+if [[ ${1:-} == --restart ]]; then
+    shift
+    pkill -u "$UID" -f 'lib/ollie/ai\.py'
+    pkill -u "$UID" -f 'share/ollie/ai\.qml'
+    for _ in 1 2 3 4 5 6 7 8 9 10; do pgrep -u "$UID" -f 'lib/ollie/ai\.py' >/dev/null || break; sleep 0.3; done
+elif pgrep -u "$UID" -f 'share/ollie/ai\.qml' >/dev/null; then
     pkill -u "$UID" -f 'lib/ollie/ai\.py'
     pkill -u "$UID" -f 'share/ollie/ai\.qml'
     exit 0

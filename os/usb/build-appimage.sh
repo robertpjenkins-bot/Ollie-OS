@@ -451,7 +451,7 @@ build_ai_updater() {
     local f files=(usr/local/bin/ollie-ai usr/local/bin/ollie-ai-setup usr/local/lib/ollie/ai.py usr/local/share/ollie/ai.qml
         usr/share/applications/ollie-ai.desktop usr/share/kglobalaccel/ollie-ai.desktop etc/xdg/autostart/ollie-ai-folder.desktop)
     for f in "$os"/profile/airootfs/usr/share/icons/hicolor/*/apps/ollie-ai.{png,svg}; do [[ -e $f ]] && files+=("${f#"$os/profile/airootfs/"}"); done
-    build_apps_updater Ollie-AI-Updater-x86_64.AppImage "Ollie AI Updater" "the newest Ollie AI" /usr/local/bin/ollie-ai "" "${files[@]}"
+    build_apps_updater Ollie-AI-Updater-x86_64.AppImage "Ollie AI Updater" "the newest Ollie AI" "/usr/local/bin/ollie-ai --restart" "" "${files[@]}"
 }
 build_ai_updater
 
