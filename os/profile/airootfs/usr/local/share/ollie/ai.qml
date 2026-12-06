@@ -116,7 +116,7 @@ Window {
                         Layout.fillWidth: true
                         enabled: fits
                         highlighted: modelData[0] === (win.st.mem >= 16 ? "large" : win.st.mem >= 12 ? "medium" : "small")
-                        text: modelData[1] + ": " + modelData[2] + " (" + info.gb + " GB download" + (fits ? ")" : ", needs " + info.mem + " GB of memory)")
+                        text: modelData[1] + ": " + modelData[2] + " (about " + info.gb + " GB download" + (fits ? ")" : ", needs " + info.mem + " GB of memory)")
                         onClicked: win.say("setup " + modelData[0])
                     }
                 }

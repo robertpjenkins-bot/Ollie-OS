@@ -9,8 +9,8 @@
 #                                           drive that does not keep changes
 # The models (open models that run on the computer itself):
 #   small   phi4-mini           about 2.5 GB, needs 8 GB of memory
-#   medium  gemma4              about 8 GB,   needs 12 GB of memory
-#           (gemma3:12b if the model library has no gemma4)
+#   medium  gemma4:e4b          about 5 GB,   needs 12 GB of memory
+#           (gemma3n:e4b if the model library has no gemma4:e4b)
 #   large   qwen2.5-coder:14b   about 9 GB,   needs 16 GB of memory
 # (Qwen2.5-Coder: strong at writing code, so at building apps. Gemma: good at
 # talking and explaining. Phi-4-mini: small and quick.)
@@ -21,7 +21,7 @@ readonly CONF=/etc/ollie/ai STATUS=/run/ollie-ai-download ON_DRIVE=ollie-ai-no
 BOOTMNT="$(readlink -f /run/ollie-bootdir 2>/dev/null || true)"
 [[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
 
-models_of() { case "$1" in small) echo phi4-mini ;; medium) echo gemma4 gemma3:12b ;; large) echo qwen2.5-coder:14b ;; *) return 1 ;; esac; }
+models_of() { case "$1" in small) echo phi4-mini ;; medium) echo gemma4:e4b gemma3n:e4b ;; large) echo qwen2.5-coder:14b ;; *) return 1 ;; esac; }
 say() { echo "$*" >"$STATUS.new" && chmod 0644 "$STATUS.new" && mv -f "$STATUS.new" "$STATUS"; }
 
 remove_ai() {
