@@ -27,12 +27,16 @@ Window {
     visible: true
     color: "transparent"
     title: "Ollie AI"
-    // (At most 460 wide, and never more than 85% of a narrow screen.)
-    width: Math.min(460, Math.round(Screen.width * 0.85))
+    // A panel 460 wide down the right of a wide screen. On a narrow screen (a
+    // small or upright one) it takes the whole width: Plasma sizes it to the
+    // screen then (a narrower panel was put partly past its right edge there).
+    readonly property bool narrow: Screen.width < 760
+    width: narrow ? Screen.width : 460
     height: Screen.height
     LayerShell.Window.scope: "ollie-ai"
     LayerShell.Window.layer: LayerShell.Window.LayerTop
-    LayerShell.Window.anchors: LayerShell.Window.AnchorRight | LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom
+    LayerShell.Window.anchors: narrow ? (LayerShell.Window.AnchorLeft | LayerShell.Window.AnchorRight | LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom)
+                                      : (LayerShell.Window.AnchorRight | LayerShell.Window.AnchorTop | LayerShell.Window.AnchorBottom)
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityOnDemand
     LayerShell.Window.exclusionZone: 0
 
