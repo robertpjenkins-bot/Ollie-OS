@@ -9,6 +9,9 @@
 #                               use it
 #   ollie-ai-setup use SIZE     use a brain that is downloaded
 #   ollie-ai-setup remove SIZE  delete a downloaded brain (frees its space)
+#   ollie-ai-setup use-model NAME     use another model Ollama has (one pulled
+#                                     by hand, or added from a .gguf file)
+#   ollie-ai-setup remove-model NAME  delete such a model
 #   ollie-ai-setup no           take Ollie AI away (it is deleted)
 #   ollie-ai-setup --again      "no" again, at each start of a USB drive that
 #                               does not keep changes, and after updaters
@@ -146,8 +149,20 @@ remove)
     for model in $(models_of "${2:-}"); do curl -fs -X DELETE "$API/api/delete" -d "{\"model\":\"$model\"}" >/dev/null 2>&1; done
     if [[ "$(setting SIZE)" == "${2:-}" ]]; then printf 'ON=1\n' >"$CONF"; fi
     ;;
+use-model | remove-model)
+    model=${2:-}
+    [[ $model =~ ^[A-Za-z0-9_.:/-]{1,80}$ ]] || { echo "not a model name" >&2; exit 2; }
+    tags="$(curl -fs "$API/api/tags" 2>/dev/null)" || { echo "Ollama is not running" >&2; exit 1; }
+    grep -q "\"name\":\"$model\(:latest\)\?\"" <<<"${tags// /}" || { echo "Ollama has no $model" >&2; exit 1; }
+    if [[ $1 == use-model ]]; then
+        remember other "$model"
+    else
+        curl -fs -X DELETE "$API/api/delete" -d "{\"model\":\"$model\"}" >/dev/null 2>&1
+        if [[ "$(setting MODEL)" == "$model" ]]; then printf 'ON=1\n' >"$CONF"; fi
+    fi
+    ;;
 *)
-    echo "usage: ollie-ai-setup yes [SIZE] | get SIZE | use SIZE | remove SIZE | no | --again" >&2
+    echo "usage: ollie-ai-setup yes [SIZE] | get SIZE | use SIZE | remove SIZE | use-model NAME | remove-model NAME | no | --again" >&2
     exit 2
     ;;
 esac

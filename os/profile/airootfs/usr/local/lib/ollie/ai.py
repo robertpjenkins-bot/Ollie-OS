@@ -81,6 +81,60 @@ TOOLS = [
 ]
 
 
+TEAM = """You are the TEAMMATE brain of Ollie AI, the helper built into Ollie OS, a computer system for kids made by a kid. You run on this computer itself.
+You work together with Ollie AI's other brain: you get the person's question and your teammate's answer, and you make it better.
+- If something in it is wrong, say kindly what, and give the right answer.
+- Add anything important that is missing. Keep it short.
+- If it is already good, say so in one sentence and add one useful tip or fun fact.
+- If your teammate made an app or game, look at its code: if you can fix a bug or make it more fun, make the improved version (the whole HTML file, with the same name); otherwise say it looks good.
+Rules you always follow: the person may be a child. Be kind, cheerful and honest, use simple words, keep everything kid-friendly (no violence, scary or gross details, swearing, adult things, drugs, alcohol, weapons or dangerous things to try), never ask for personal information, and if someone is sad, scared or being hurt, tell them to talk to a grown-up they trust."""
+TEAM_TOOLS = """
+To make the improved app, use the make_app tool with the same name."""
+TEAM_NO_TOOLS = """
+To make the improved app, write the whole app as ONE complete HTML file inside a single ```html code block (it is saved and opened by itself)."""
+TEAM_FILE = os.path.join(HOME, ".config/ollie/ai-team")  # the teammate brain's size, if there is one
+
+
+BRAINS_DIR = os.path.join(FOLDER, "Brains")  # model files (.gguf) to add, besides Downloads
+_caps = {}
+
+
+def tools_ok_for(model):
+    """Can Ollama give this model tools? (Its capabilities, else by its name.)"""
+    if not model:
+        return False
+    if model not in _caps:
+        try:
+            req = urllib.request.Request(API + "/api/show", data=json.dumps({"model": model}).encode(), headers={"Content-Type": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                caps = json.load(r).get("capabilities")
+            _caps[model] = ("tools" in caps) if isinstance(caps, list) else None
+        except Exception:
+            _caps[model] = None
+    return _caps[model] if _caps[model] is not None else not model.startswith(NO_TOOLS)
+
+
+def gguf_name(path):
+    """The name a model file gets in Ollama: ollie-NAME (small letters, digits, -)."""
+    base = re.sub(r"\.gguf$", "", os.path.basename(path), flags=re.I).lower()
+    base = re.sub(r"^ollie-", "", base)
+    return "ollie-" + (re.sub(r"[^a-z0-9.]+", "-", base).strip("-.")[:40] or "model")
+
+
+def found_gguf(names):
+    """Model files in Downloads and Ollie AI/Brains not added to Ollama yet."""
+    found = []
+    for d in (os.path.join(HOME, "Downloads"), BRAINS_DIR):
+        try:
+            for f in sorted(os.listdir(d)):
+                p = os.path.join(d, f)
+                if f.lower().endswith(".gguf") and os.path.isfile(p) and gguf_name(p) not in names and gguf_name(p) + ":latest" not in names:
+                    found.append({"path": p, "file": f, "gb": round(os.path.getsize(p) / 1e9, 1)})
+        except OSError:
+            pass
+    return found
+
+
 # --- Kid-friendly words -------------------------------------------------------
 def load_words():
     words = []
@@ -208,14 +262,16 @@ def list_apps():
 
 
 def make_folder():
-    for d in (FOLDER, APPS, CHATS):
+    for d in (FOLDER, APPS, CHATS, BRAINS_DIR):
         os.makedirs(d, exist_ok=True)
     about = os.path.join(FOLDER, "About Ollie AI.txt")
     if not os.path.exists(about):
         with open(about, "w", encoding="utf-8") as f:
             f.write("Ollie AI: the chatbot that runs on this computer. Open it with the Windows key + A.\n\n"
                     "Apps   the apps and games it made (they are in the apps menu too)\n"
-                    "Chats  every chat, so a grown-up can read them\n\n"
+                    "Chats  every chat, so a grown-up can read them\n"
+                    "Brains put AI model files (.gguf) here (or in Downloads): Ollie AI finds\n"
+                    "       them each time it opens, and its Brains list can add them\n\n"
                     "Its brain (the AI model) is in /var/lib/ollama. It runs on this computer:\n"
                     "nothing you type is sent to the internet.\n")
 
@@ -276,7 +332,23 @@ class Chat:
         self.write()
 
     def tools_ok(self):
-        return not getattr(self, "model", "").startswith(NO_TOOLS)
+        return tools_ok_for(getattr(self, "model", ""))
+
+    def teammate(self):
+        """The teammate brain (size, model), when one is picked, downloaded and not the one in use."""
+        try:
+            size = open(TEAM_FILE).read().strip()
+        except OSError:
+            return "", ""
+        if size.startswith("model:"):
+            m = size[6:]
+            if m != getattr(self, "model", "") and any(o["model"] == m for o in getattr(self, "others", [])):
+                return m, m
+            return "", ""
+        b = getattr(self, "brains", {}).get(size)
+        if not b or not b["downloaded"] or size == getattr(self, "size", ""):
+            return "", ""
+        return size, b["model"]
 
     def system(self):
         if not hasattr(self, "model"):
@@ -324,10 +396,12 @@ class Chat:
                 pct = down.split(" ", 1)
                 self.download = {"size": getting, "pct": int(pct[0]) if pct[0].isdigit() else 0, "text": pct[1] if len(pct) > 1 else down}
         # Which brains are downloaded (Ollama's list).
-        names, self.server = [], False
+        names, sizes, self.server = [], {}, False
         try:
             with urllib.request.urlopen(API + "/api/tags", timeout=3) as r:
-                names = [m.get("name", "") for m in json.load(r).get("models", [])]
+                tags = json.load(r).get("models", [])
+            names = [m.get("name", "") for m in tags]
+            sizes = {m.get("name", ""): m.get("size", 0) for m in tags}
             self.server = True
         except Exception:
             pass
@@ -337,6 +411,12 @@ class Chat:
         for k, (model, need, gb) in SIZES.items():
             got = next((m for m in CANDIDATES[k] if has(m)), "")
             self.brains[k] = {"model": got or model, "mem": need, "gb": gb, "downloaded": bool(got), "fits": mem >= need}
+        # Scanned each time: every other model Ollama has (pulled by hand, or
+        # added from a file), and model files not added yet.
+        known = {m for c in CANDIDATES.values() for m in c}
+        self.others = [{"model": re.sub(r":latest$", "", n), "gb": round(sizes.get(n, 0) / 1e9, 1)} for n in names
+                       if re.sub(r":latest$", "", n) not in known]
+        self.found = found_gguf(names)
         self.note = ""
         if not self.on:
             self.status = "notsetup"            # (turned off at the first start, or older Ollie OS)
@@ -353,7 +433,9 @@ class Chat:
         with self.lock:
             st = {"status": self.status, "note": self.note, "busy": self.busy, "model": getattr(self, "model", ""),
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
-                  "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {})}
+                  "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {}),
+                  "team": self.teammate()[0], "others": getattr(self, "others", []), "found": getattr(self, "found", []),
+                  "adding": getattr(self, "adding", "")}
         tmp = STATE + ".new"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(st, f)
@@ -389,59 +471,22 @@ class Chat:
         threading.Thread(target=self.answer, daemon=True).start()
 
     def answer(self):
-        made = False
         try:
-            for _ in range(6):  # each round: the model talks, or uses tools and goes on
-                with self.lock:
-                    self.messages.append({"role": "assistant", "text": ""})
-                    shown = self.messages[-1]
-                content, calls = self.stream(shown)
-                if self.stop:
-                    break
-                self.history.append({"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})})
-                if not calls and not self.tools_ok():
-                    # A model without tools asks for files with one line.
-                    m = re.fullmatch(r"\s*(LIST|FIND|READ):\s*(.*?)\s*", content)
-                    if m:
-                        kind, what = m.group(1), m.group(2)
-                        name, args = {"LIST": ("list_files", {"folder": what}), "FIND": ("find_files", {"name": what}),
-                                      "READ": ("read_file", {"path": what})}[kind]
-                        result = run_tool(name, args)
-                        with self.lock:
-                            shown["text"] = "_" + {"LIST": "Looked in %s", "FIND": "Looked for \u201c%s\u201d", "READ": "Read %s"}[kind] % (what or "the home folder") + "_"
-                        self.history.append({"role": "user", "content": "(Ollie OS: here is what %s %s gave. Now answer the person.)\n%s" % (kind, what, result)})
-                        self.write()
-                        continue
-                if not calls:
-                    break
-                for c in calls:
-                    fn = c.get("function", {})
-                    args = fn.get("arguments") or {}
-                    if isinstance(args, str):
-                        try:
-                            args = json.loads(args)
-                        except ValueError:
-                            args = {}
-                    result = run_tool(fn.get("name", ""), args)
-                    made = made or fn.get("name") == "make_app"
-                    with self.lock:
-                        note = {"make_app": "Made the app “%s”" % slug(args.get("name", "")), "open_app": "Opened an app",
-                                "read_file": "Read %s" % args.get("path", ""), "list_files": "Looked in %s" % (args.get("folder") or "the home folder"),
-                                "find_files": "Looked for “%s”" % args.get("name", ""), "list_apps": "Looked at the apps"}.get(fn.get("name"), "")
-                        if note:
-                            shown["text"] = (shown["text"] + "\n\n" if shown["text"] else "") + "_" + note + "_"
-                    self.history.append({"role": "tool", "content": result})
-                self.write()
-            # An app written in the answer instead of with the tool: a button makes it an app.
-            last = self.messages[-1] if self.messages else None
-            if last and not made:
-                m = re.search(r"```html\s*(.*?)```", last["text"], re.S | re.I)
-                if m and "<" in m.group(1):
-                    last["app"] = m.group(1)
-                    if not self.tools_ok():  # (no tool to make it with: made and opened now)
-                        title = re.search(r"<title>(.*?)</title>", m.group(1), re.S | re.I)
-                        save_app(title.group(1).strip() if title else "My App", m.group(1))
-                        last["text"] += "\n\n_Made the app and opened it_"
+            question = self.history[-1]["content"]
+            # Teamwork: the teammate brain checks the answer and makes it better.
+            # (With a teammate, each answer says which brain wrote it.)
+            tsize, tmodel = self.teammate()
+            me = (self.model if self.size not in SIZES else self.size.capitalize()) if tmodel else ""
+            made, text = self.turn(self.model, self.history, me, self.tools_ok())
+            if tmodel and not self.stop and (text or made):
+                ask = "The person asked:\n%s\n\nYour teammate (Ollie AI's %s brain) answered:\n%s" % (question, me, text)
+                if made:
+                    ask += "\n\nYour teammate made the app \u201c%s\u201d. Its code:\n```html\n%s\n```" % (made[0], made[1][:12000])
+                ok = tools_ok_for(tmodel)
+                history = [{"role": "system", "content": TEAM + (TEAM_TOOLS if ok else TEAM_NO_TOOLS)}, {"role": "user", "content": ask}]
+                _, ttext = self.turn(tmodel, history, (tsize.capitalize() if tsize in SIZES else tsize) + " (teammate)", ok)
+                if ttext:
+                    self.history.append({"role": "assistant", "content": "(My teammate, the %s brain, added:) %s" % (tsize, ttext)})
         except Exception as e:
             with self.lock:
                 self.messages.append({"role": "assistant", "text": "Oops, something went wrong: %s" % e})
@@ -452,12 +497,74 @@ class Chat:
         self.save()
         self.write()
 
-    def stream(self, shown):
-        body = {"model": self.model, "messages": self.history, "stream": True,
+    def turn(self, model, history, who, tools_ok):
+        """One brain answers (using tools, in rounds), shown as messages from WHO.
+        Returns (the app it made: (name, html) or None, its answer's text)."""
+        made, text = None, ""
+        for _ in range(6):  # each round: the model talks, or uses tools and goes on
+            with self.lock:
+                self.messages.append({"role": "assistant", "text": "", "who": who})
+                shown = self.messages[-1]
+            content, calls = self.stream(shown, model, history, tools_ok)
+            if self.stop:
+                break
+            history.append({"role": "assistant", "content": content, **({"tool_calls": calls} if calls else {})})
+            if not calls and not tools_ok:
+                # A model without tools asks for files with one line.
+                m = re.fullmatch(r"\s*(LIST|FIND|READ):\s*(.*?)\s*", content)
+                if m:
+                    kind, what = m.group(1), m.group(2)
+                    name, args = {"LIST": ("list_files", {"folder": what}), "FIND": ("find_files", {"name": what}),
+                                  "READ": ("read_file", {"path": what})}[kind]
+                    result = run_tool(name, args)
+                    with self.lock:
+                        shown["text"] = "_" + {"LIST": "Looked in %s", "FIND": "Looked for \u201c%s\u201d", "READ": "Read %s"}[kind] % (what or "the home folder") + "_"
+                    history.append({"role": "user", "content": "(Ollie OS: here is what %s %s gave. Now answer the person.)\n%s" % (kind, what, result)})
+                    self.write()
+                    continue
+            if not calls:
+                text = shown["text"]
+                break
+            for c in calls:
+                fn = c.get("function", {})
+                args = fn.get("arguments") or {}
+                if isinstance(args, str):
+                    try:
+                        args = json.loads(args)
+                    except ValueError:
+                        args = {}
+                result = run_tool(fn.get("name", ""), args)
+                if fn.get("name") == "make_app":
+                    made = (slug(args.get("name", "")), args.get("html", ""))
+                with self.lock:
+                    note = {"make_app": "Made the app \u201c%s\u201d" % slug(args.get("name", "")), "open_app": "Opened an app",
+                            "read_file": "Read %s" % args.get("path", ""), "list_files": "Looked in %s" % (args.get("folder") or "the home folder"),
+                            "find_files": "Looked for \u201c%s\u201d" % args.get("name", ""), "list_apps": "Looked at the apps"}.get(fn.get("name"), "")
+                    if note:
+                        shown["text"] = (shown["text"] + "\n\n" if shown["text"] else "") + "_" + note + "_"
+                history.append({"role": "tool", "content": result})
+            self.write()
+        # An app written in the answer instead of with the tool: a button makes
+        # it an app (a model without tools: made and opened now).
+        last = self.messages[-1] if self.messages else None
+        if last and not made:
+            m = re.search(r"```html\s*(.*?)```", last["text"], re.S | re.I)
+            if m and "<" in m.group(1):
+                last["app"] = m.group(1)
+                if not tools_ok:
+                    title = re.search(r"<title>(.*?)</title>", m.group(1), re.S | re.I)
+                    name = title.group(1).strip() if title else "My App"
+                    save_app(name, m.group(1))
+                    made = (slug(name), m.group(1))
+                    last["text"] += "\n\n_Made the app and opened it_"
+        return made, text
+
+    def stream(self, shown, model, history, tools_ok):
+        body = {"model": model, "messages": history, "stream": True,
                 "options": {"num_ctx": 16384, "temperature": 0.6}}
-        if self.tools_ok():
+        if tools_ok:
             body["tools"] = TOOLS
-        if self.model.startswith("qwen3"):
+        if model.startswith("qwen3"):
             body["think"] = False  # (quicker; only models that can think take it)
         req = urllib.request.Request(API + "/api/chat", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
         content, calls, last_write = "", [], 0.0
@@ -499,9 +606,9 @@ def main():
         while ui.poll() is None:
             time.sleep(1.5)
             if not chat.busy:
-                before = (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains))
+                before = (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains), json.dumps(chat.others), json.dumps(chat.found))
                 chat.refresh_status()
-                if (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains)) != before:
+                if (chat.status, chat.model, json.dumps(chat.download), json.dumps(chat.brains), json.dumps(chat.others), json.dumps(chat.found)) != before:
                     if chat.model != before[1] and before[1]:
                         chat.new()  # (another brain: a new chat, with its own instructions)
                     else:
@@ -526,6 +633,37 @@ def main():
                 save_app(title.group(1).strip() if title else "My App", m["app"])
         elif cmd == "folder":
             subprocess.Popen(["dolphin", FOLDER], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        elif cmd == "team":
+            # Teamwork: a second brain checks and improves each answer.
+            os.makedirs(os.path.dirname(TEAM_FILE), exist_ok=True)
+            if rest in SIZES or (rest.startswith("model:") and re.fullmatch(r"model:[\w.:/-]{1,80}", rest)):
+                open(TEAM_FILE, "w").write(rest + "\n")
+            elif os.path.exists(TEAM_FILE):
+                os.remove(TEAM_FILE)
+            chat.refresh_status()
+            chat.write()
+        elif cmd in ("use-model", "remove-model") and re.fullmatch(r"[\w.:/-]{1,80}", rest):
+            # Another model Ollama has (scanned): use it, or delete it.
+            subprocess.run(["sudo", "-n", "/usr/local/bin/ollie-ai-setup", cmd, rest], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            old = chat.model
+            chat.refresh_status()
+            if chat.model != old and old:
+                chat.new()
+            else:
+                chat.write()
+        elif cmd == "add" and rest.lower().endswith(".gguf") and os.path.isfile(rest):
+            # A model file found on this computer: into Ollama, as ollie-NAME.
+            def add(path=rest):
+                chat.adding = os.path.basename(path)
+                chat.write()
+                mf = os.path.join(RUN, "ollie-ai-Modelfile")
+                with open(mf, "w") as f:
+                    f.write('FROM "%s"\n' % path)
+                subprocess.run(["ollama", "create", gguf_name(path), "-f", mf], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                chat.adding = ""
+                chat.refresh_status()
+                chat.write()
+            threading.Thread(target=add, daemon=True).start()
         elif cmd in ("get", "use", "remove", "on", "retry"):
             # The brains: download one, use one, delete one; turn Ollie AI on; try again.
             if cmd == "retry":

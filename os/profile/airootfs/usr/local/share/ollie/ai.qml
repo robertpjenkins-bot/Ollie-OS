@@ -6,7 +6,11 @@
 // a download (size, pct, text or error), messages, busy...
 // Says on the console: OLLIE-AI ask "TEXT" | new | stop | app N | folder |
 // on | get SIZE | use SIZE | remove SIZE | retry | quit (SIZE: small,
-// medium or large: the brains, downloaded, switched and deleted here).
+// medium or large: the brains, downloaded, switched and deleted here) |
+// team SIZE | team model:NAME | team off (a second brain that checks and
+// adds to each answer) | use-model NAME | remove-model NAME (other models
+// Ollama has, found each time it opens) | add PATH (a .gguf model file found
+// in Downloads or Ollie AI/Brains).
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -39,6 +43,8 @@ Window {
         return "";
     }
     function say(w) { console.log("OLLIE-AI " + w) }
+    // "small" → "Small"; another model keeps its own name.
+    function brainName(n) { return ["small", "medium", "large"].indexOf(n) >= 0 ? n.charAt(0).toUpperCase() + n.slice(1) : (n || "") }
 
     property var st: ({ status: "noserver", messages: [], busy: false, sizes: {}, mem: 0 })
     property int shownCount: 0
@@ -92,7 +98,8 @@ Window {
                     Layout.fillWidth: true
                     Label { text: "Ollie AI"; color: win.ink; font.pixelSize: 22; font.bold: true }
                     Label {
-                        text: win.st.status === "ready" ? (win.st.size ? win.st.size.charAt(0).toUpperCase() + win.st.size.slice(1) + " · " : "") + "runs on this computer" : "runs on this computer"
+                        Layout.fillWidth: true; elide: Text.ElideRight
+                        text: win.st.status === "ready" ? win.brainName(win.st.size === "other" ? win.st.model : win.st.size) + (win.st.team ? " + " + win.brainName(win.st.team) + " (team)" : "") + " · runs on this computer" : "runs on this computer"
                         color: win.dim; font.pixelSize: 13
                     }
                 }
@@ -150,7 +157,7 @@ Window {
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 2
-                                Label { text: modelData[1] + (inUse ? "  \u2713 in use" : b.downloaded ? "  (downloaded)" : ""); color: win.ink; font.pixelSize: 16; font.bold: true }
+                                Label { text: modelData[1] + (inUse ? "  \u2713 in use" : win.st.team === modelData[0] ? "  \u2713 teammate" : b.downloaded ? "  (downloaded)" : ""); color: win.ink; font.pixelSize: 16; font.bold: true }
                                 Label {
                                     Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
                                     text: modelData[2] + " \u00b7 about " + b.gb + " GB" + (b.fits ? "" : " \u00b7 needs " + b.mem + " GB of memory")
@@ -164,7 +171,12 @@ Window {
                             }
                             Label { visible: getting; text: "Downloading\u2026"; color: win.teal }
                             Button { visible: b.downloaded && !inUse; text: "Use"; highlighted: true; onClicked: { win.say("use " + modelData[0]); win.showBrains = false; } }
-                            Button { visible: b.downloaded && !inUse; text: "Delete"; onClicked: win.say("remove " + modelData[0]) }
+                            Button {
+                                visible: b.downloaded && !inUse && win.st.status === "ready"
+                                text: win.st.team === modelData[0] ? "Stop teamwork" : "Teammate"
+                                onClicked: win.say(win.st.team === modelData[0] ? "team off" : "team " + modelData[0])
+                            }
+                            Button { visible: b.downloaded && !inUse && win.st.team !== modelData[0]; text: "Delete"; onClicked: win.say("remove " + modelData[0]) }
                         }
                     }
                 }
@@ -186,6 +198,90 @@ Window {
                     text: "Try again"
                     highlighted: true
                     onClicked: win.say("retry")
+                }
+
+                // Other brains: every other model Ollama has (looked for each time).
+                Label {
+                    visible: (win.st.others || []).length > 0
+                    text: "Other brains on this computer"; color: win.ink; font.pixelSize: 16; font.bold: true
+                    Layout.topMargin: 6
+                }
+                Repeater {
+                    model: win.st.others || []
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool inUse: win.st.size === "other" && win.st.model === modelData.model && win.st.status === "ready"
+                        readonly property bool mate: win.st.team === modelData.model
+                        Layout.fillWidth: true
+                        implicitHeight: orow.implicitHeight + 20
+                        radius: 12
+                        color: inUse ? "#13403E" : win.bubble
+                        border.color: inUse ? win.teal : "transparent"
+                        RowLayout {
+                            id: orow
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 8
+                            Label {
+                                Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: win.ink; font.pixelSize: 15
+                                text: modelData.model + (inUse ? "  \u2713 in use" : mate ? "  \u2713 teammate" : "") + "  \u00b7 " + modelData.gb + " GB"
+                            }
+                            Button { visible: !inUse; text: "Use"; highlighted: true; onClicked: { win.say("use-model " + modelData.model); win.showBrains = false; } }
+                            Button {
+                                visible: !inUse && win.st.status === "ready"
+                                text: mate ? "Stop teamwork" : "Teammate"
+                                onClicked: win.say(mate ? "team off" : "team model:" + modelData.model)
+                            }
+                            Button { visible: !inUse && !mate; text: "Delete"; onClicked: win.say("remove-model " + modelData.model) }
+                        }
+                    }
+                }
+
+                // Model files found in Downloads or Ollie AI/Brains: add them.
+                Label {
+                    visible: (win.st.found || []).length > 0 || !!win.st.adding
+                    text: "Found model files"; color: win.ink; font.pixelSize: 16; font.bold: true
+                    Layout.topMargin: 6
+                }
+                Label {
+                    visible: !!win.st.adding
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.teal; font.pixelSize: 14
+                    text: "Adding " + (win.st.adding || "") + "\u2026 (a minute or two)"
+                }
+                Repeater {
+                    model: win.st.found || []
+                    delegate: Rectangle {
+                        required property var modelData
+                        Layout.fillWidth: true
+                        implicitHeight: frow.implicitHeight + 20
+                        radius: 12
+                        color: win.bubble
+                        RowLayout {
+                            id: frow
+                            anchors.fill: parent
+                            anchors.margins: 10
+                            spacing: 8
+                            Label {
+                                Layout.fillWidth: true; wrapMode: Text.WrapAnywhere; color: win.ink; font.pixelSize: 15
+                                text: modelData.file + "  \u00b7 " + modelData.gb + " GB"
+                            }
+                            Button { text: "Add"; enabled: !win.st.adding; highlighted: true; onClicked: win.say("add " + modelData.path) }
+                        }
+                    }
+                }
+
+                // Teamwork: what it is.
+                Label {
+                    visible: win.st.status === "ready"
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                    Layout.topMargin: 6
+                    text: win.st.team
+                        ? "Teamwork is on: " + win.brainName(win.st.team) + " reads each answer, fixes mistakes and adds what was missing. Answers take longer, and both brains need memory at once."
+                        : "Teamwork: press Teammate on another downloaded brain and two brains answer together: the second one checks and improves each answer. Slower, and both need memory at once."
+                }
+                Label {
+                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                    text: "Have a model file (.gguf)? Put it in Downloads or in the Ollie AI folder's Brains folder: Ollie AI looks for it each time it opens."
                 }
             }
 
@@ -210,6 +306,11 @@ Window {
                     required property int index
                     width: list.width
                     spacing: 6
+                    Label {
+                        visible: modelData.role !== "user" && !!modelData.who
+                        text: modelData.who || ""
+                        color: win.dim; font.pixelSize: 12; font.bold: true
+                    }
                     Rectangle {
                         readonly property bool mine: modelData.role === "user"
                         x: mine ? parent.width - width : 0
