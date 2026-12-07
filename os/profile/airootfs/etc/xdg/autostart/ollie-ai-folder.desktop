@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=Ollie AI folder and brains
-Comment=At each start, once Ollie AI is on: makes the Ollie AI folder (its apps, chats and brains) and adds AI model files (.gguf) found in Downloads or Ollie AI/Brains
+Comment=At each start, once Ollie AI is on: makes the Ollie AI folder (its apps, chats and brains), adds AI model files (.gguf) found in Downloads or Ollie AI/Brains, and loads the brain in use into memory, so Ollie AI never waits for it
 Exec=sh -c 'grep -qE "^(ON=1|MODEL=)" /etc/ollie/ai 2>/dev/null && exec nice python3 /usr/local/lib/ollie/ai.py --scan'
 NoDisplay=true

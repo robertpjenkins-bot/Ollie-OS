@@ -72,16 +72,53 @@ Window {
                 return;
             try {
                 const s = JSON.parse(x.responseText);
-                const grew = s.messages.length !== st.messages.length || (s.messages.length && st.messages.length && s.messages[s.messages.length - 1].text !== st.messages[st.messages.length - 1].text);
+                if (x.responseText === win.lastState)
+                    return;
+                win.lastState = x.responseText;
                 st = s;
-                if (grew)
-                    Qt.callLater(() => list.positionViewAtEnd());
+                win.syncMessages(s.messages || [], s.chat_id || "");
             } catch (e) {}
         };
         x.open("GET", "file://" + arg("state"));
         x.send();
     }
-    Timer { interval: 150; running: true; repeat: true; triggeredOnStart: true; onTriggered: win.load() }
+    // (Read often: new words show as they come.)
+    Timer { interval: 60; running: true; repeat: true; triggeredOnStart: true; onTriggered: win.load() }
+    property string lastState: ""
+
+    // The chat's messages, kept in a list that is changed, not made again:
+    // only the message being written changes as words come (not choppy).
+    ListModel { id: chatModel }
+    property string chatId: ""
+    function syncMessages(msgs, cid) {
+        if (cid !== chatId) {
+            chatModel.clear();
+            chatId = cid;
+            list.follow = true;
+        }
+        for (let i = 0; i < msgs.length; i++) {
+            const o = Object.assign({}, msgs[i]);
+            const text = o.text || "";
+            delete o.text;
+            const j = JSON.stringify(o);
+            if (i < chatModel.count) {
+                const it = chatModel.get(i);
+                if (JSON.parse(it.mjson).role !== o.role) {
+                    chatModel.remove(i, chatModel.count - i);
+                    chatModel.append({ mjson: j, mtext: text });
+                    continue;
+                }
+                if (it.mjson !== j)
+                    chatModel.setProperty(i, "mjson", j);
+                if (it.mtext !== text)
+                    chatModel.setProperty(i, "mtext", text);
+            } else {
+                chatModel.append({ mjson: j, mtext: text });
+            }
+        }
+        if (chatModel.count > msgs.length)
+            chatModel.remove(msgs.length, chatModel.count - msgs.length);
+    }
 
     function send() {
         const t = input.text.trim();
@@ -94,6 +131,7 @@ Window {
         else
             return;
         input.text = "";
+        list.follow = true;
     }
     // (For "… 12 s": the seconds it has been doing it.)
     property double now: Date.now()
@@ -570,7 +608,13 @@ Window {
                 Layout.fillHeight: true
                 clip: true
                 spacing: 10
-                model: win.st.messages
+                model: chatModel
+                // It follows the answer as it is written, unless the person
+                // scrolled up to read (then it stays where they are).
+                property bool follow: true
+                onMovementEnded: follow = atYEnd
+                onContentHeightChanged: if (follow) Qt.callLater(positionViewAtEnd)
+                onCountChanged: if (follow) Qt.callLater(positionViewAtEnd)
                 header: Label {
                     width: list.width
                     visible: win.st.messages.length === 0
@@ -579,17 +623,36 @@ Window {
                     text: "Hi! I'm Ollie AI. I run right here on this computer, so you can chat as much as you like.\n\nAsk me anything, ask me about your files, or say “make me a game where…” and I'll build it and open it."
                 }
                 delegate: Column {
-                    required property var modelData
+                    id: msg
+                    required property string mjson
+                    required property string mtext
                     required property int index
+                    readonly property var m: JSON.parse(mjson)
+                    // The words appear smoothly, a few at a time, as they come
+                    // (a message that was already there shows at once).
+                    property int shown: (win.st.busy && index === list.count - 1 && m.role !== "user") ? 0 : mtext.length
+                    property string before: mtext
+                    onMtextChanged: {
+                        if (mtext.indexOf(before.substring(0, Math.min(shown, before.length))) !== 0)
+                            shown = 0;
+                        before = mtext;
+                    }
+                    readonly property string shownText: shown >= mtext.length ? mtext : mtext.substring(0, shown)
+                    Timer {
+                        interval: 16
+                        repeat: true
+                        running: msg.shown < msg.mtext.length
+                        onTriggered: msg.shown = Math.min(msg.mtext.length, msg.shown + Math.max(1, Math.ceil((msg.mtext.length - msg.shown) / 12)))
+                    }
                     width: list.width
                     spacing: 6
                     Label {
-                        visible: modelData.role !== "user" && !!modelData.who
-                        text: modelData.who || ""
+                        visible: m.role !== "user" && !!m.who
+                        text: m.who || ""
                         color: win.dim; font.pixelSize: 12; font.bold: true
                     }
                     Repeater {
-                        model: modelData.images || []
+                        model: msg.m.images || []
                         delegate: Image {
                             required property var modelData
                             x: parent.width - width
@@ -602,20 +665,20 @@ Window {
                         }
                     }
                     Rectangle {
-                        readonly property bool mine: modelData.role === "user"
+                        readonly property bool mine: m.role === "user"
                         x: mine ? parent.width - width : 0
                         width: Math.min(parent.width * 0.88, words.implicitWidth + 24)
                         height: words.implicitHeight + 18
                         radius: 14
                         color: mine ? win.teal : win.bubble
-                        border.color: modelData.asks ? "#FFD36B" : "transparent"
+                        border.color: m.asks ? "#FFD36B" : "transparent"
                         border.width: 2
                         Text {
                             id: words
                             x: 12; y: 9
                             width: Math.min(list.width * 0.88 - 24, implicitWidth)
-                            text: modelData.text
-                            textFormat: modelData.role === "user" ? Text.PlainText : Text.MarkdownText
+                            text: msg.shownText
+                            textFormat: m.role === "user" ? Text.PlainText : Text.MarkdownText
                             wrapMode: Text.Wrap
                             color: parent.mine ? "#04201C" : win.ink
                             font.pixelSize: 15
@@ -623,7 +686,7 @@ Window {
                         }
                     }
                     Button {
-                        visible: !!modelData.app
+                        visible: !!m.app
                         text: "Make it an app and open it"
                         onClicked: win.say("app " + index)
                     }

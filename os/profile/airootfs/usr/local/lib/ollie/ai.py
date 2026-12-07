@@ -474,7 +474,7 @@ class BrainStopped(Exception):
     """Ollama stopped before the brain answered (said kindly in the chat)."""
 
 
-def warm(model, system="", tools_ok=False):
+def warm(model, system="", tools_ok=False, wait=False):
     """Load the brain now, with the settings answers use, and read Ollie AI's
     instructions (Ollama keeps what it read): the first answer does not wait
     for either. It is kept loaded for an hour."""
@@ -489,7 +489,9 @@ def warm(model, system="", tools_ok=False):
                 urllib.request.urlopen(req, timeout=900).read()
         except Exception:
             pass
-    if model:
+    if model and wait:
+        go()
+    elif model:
         threading.Thread(target=go, daemon=True).start()
 
 
@@ -580,6 +582,21 @@ def scan():
         return
     for f in found_gguf(names, usb=False):
         add_gguf(f)
+    # The brain in use, loaded into memory now (with the settings answers use,
+    # and its instructions read): Ollie AI never waits for it. It stays loaded
+    # until the computer is turned off (Brains: Free the memory gives it back).
+    c = {}
+    try:
+        for line in open(CONF):
+            k, _, v = line.strip().partition("=")
+            c[k] = v
+    except OSError:
+        pass
+    model = c.get("MODEL", "")
+    if model and any(n == model or n == model + ":latest" for n in (ollama_names() or [])):
+        ok = tools_ok_for(model)
+        system = SYSTEM if ok else SYSTEM.split("Things you can do with your tools:")[0] + SYSTEM_NO_TOOLS
+        warm(model, system, ok, wait=True)
 
 
 # --- Brains on a USB drive --------------------------------------------------------
@@ -1693,7 +1710,7 @@ class Chat:
                         continue
                     with self.lock:
                         shown["text"] = clean(re.sub(r"<think>.*?(</think>|$)", "", content, flags=re.S).strip())
-                    if time.time() - last_write > 0.12:
+                    if time.time() - last_write > 0.05:  # (new words shown about 20 times a second)
                         code = re.search(r"```html(.*)$", content, re.S)
                         self.do("Writing the app's code (%d lines)" % code.group(1).count("\n") if code and "```" not in code.group(1)
                                 else "Writing the answer")
