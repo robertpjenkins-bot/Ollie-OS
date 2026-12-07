@@ -18,6 +18,8 @@
 // Pictures: pick-picture (a file picker) | attach "PATH" (dropped on the
 // window) | unattach N; st.attached: their names (sent with the next question).
 // free-memory: the brains in memory (st.in_memory) are taken out of it.
+// Chats page: open-chat "ID" | delete-chat "ID" (st.chats: id, title, when,
+// apps; st.chat_id: the chat in the window) | play "NAME" (st.games).
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -61,6 +63,8 @@ Window {
     property var st: ({ status: "noserver", messages: [], busy: false, sizes: {}, mem: 0 })
     property int shownCount: 0
     property bool showBrains: false
+    property bool showChats: false   // the Chats page: saved chats and the games made
+    readonly property bool onChat: !showBrains && !showChats
     function load() {
         const x = new XMLHttpRequest();
         x.onreadystatechange = function () {
@@ -156,14 +160,15 @@ Window {
                     contentItem: Label { text: parent.text; color: win.ink; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight }
                     background: Rectangle { radius: 8; color: parent.down ? "#2A3A75" : parent.hovered ? "#22306A" : win.bubble }
                 }
-                Top { text: "New chat"; visible: win.st.status === "ready" && !win.showBrains; onClicked: win.say("new") }
-                Top { text: win.showBrains ? "Back to chat" : "Brains"; visible: win.st.status === "ready"; onClicked: win.showBrains = !win.showBrains }
+                Top { text: "New chat"; visible: win.st.status === "ready" && win.onChat; onClicked: win.say("new") }
+                Top { text: win.showChats ? "Back to chat" : "Chats"; visible: win.st.status === "ready"; onClicked: { win.showBrains = false; win.showChats = !win.showChats; } }
+                Top { text: win.showBrains ? "Back to chat" : "Brains"; visible: win.st.status === "ready"; onClicked: { win.showChats = false; win.showBrains = !win.showBrains; } }
                 Top { text: "Folder"; onClicked: win.say("folder") }
             }
             // Speed: how hard it thinks (Fastest: quick short answers, no
             // thinking first; Smartest: it thinks it over first, slower).
             RowLayout {
-                visible: win.st.status === "ready" && !win.showBrains
+                visible: win.st.status === "ready" && win.onChat
                 Layout.fillWidth: true
                 spacing: 6
                 Label { text: "Speed"; color: win.dim; font.pixelSize: 13 }
@@ -469,10 +474,98 @@ Window {
             }
             }
 
+            // --- Chats: the games made (to play) and the saved chats (to go on with) ---
+            ScrollView {
+                id: chatsView
+                visible: win.st.status === "ready" && win.showChats
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                ColumnLayout {
+                    width: chatsView.availableWidth
+                    spacing: 10
+                    Label { text: "My games"; color: win.ink; font.pixelSize: 16; font.bold: true }
+                    Label {
+                        visible: (win.st.games || []).length === 0
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                        text: "The games and apps Ollie AI makes for you are kept here (and in the Ollie AI folder's Apps, and the apps menu)."
+                    }
+                    Flow {
+                        Layout.fillWidth: true
+                        spacing: 8
+                        Repeater {
+                            model: win.st.games || []
+                            delegate: Button {
+                                required property var modelData
+                                text: "\u25b6 " + modelData
+                                onClicked: win.say("play " + JSON.stringify(modelData))
+                            }
+                        }
+                    }
+                    Label { text: "Saved chats"; color: win.ink; font.pixelSize: 16; font.bold: true; Layout.topMargin: 8 }
+                    Label {
+                        Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                        text: (win.st.chats || []).length ? "Every chat is saved by itself, with its games. Open one to go on with it (like \u201cmake the game faster\u201d)."
+                                                          : "Every chat is saved by itself after each answer: they will be here."
+                    }
+                    Repeater {
+                        model: win.st.chats || []
+                        delegate: Rectangle {
+                            id: chatRow
+                            required property var modelData
+                            property bool sure: false
+                            readonly property bool current: modelData.id === win.st.chat_id
+                            Layout.fillWidth: true
+                            implicitHeight: crow.implicitHeight + 20
+                            radius: 12
+                            color: current ? "#13403E" : win.bubble
+                            border.color: current ? win.teal : "transparent"
+                            ColumnLayout {
+                                id: crow
+                                anchors.fill: parent
+                                anchors.margins: 10
+                                spacing: 4
+                                Label { Layout.fillWidth: true; elide: Text.ElideRight; text: chatRow.modelData.title; color: win.ink; font.pixelSize: 15; font.bold: true }
+                                Label {
+                                    Layout.fillWidth: true; wrapMode: Text.WordWrap; color: win.dim; font.pixelSize: 13
+                                    text: chatRow.modelData.when + (chatRow.current ? "  \u00b7 open now" : "")
+                                        + ((chatRow.modelData.apps || []).length ? "  \u00b7 games: " + chatRow.modelData.apps.join(", ") : "")
+                                }
+                                Flow {
+                                    Layout.fillWidth: true
+                                    spacing: 8
+                                    Button {
+                                        visible: !chatRow.current
+                                        text: "Open"
+                                        highlighted: true
+                                        enabled: !win.st.busy
+                                        onClicked: { win.say("open-chat " + JSON.stringify(chatRow.modelData.id)); win.showChats = false; }
+                                    }
+                                    Repeater {
+                                        model: chatRow.modelData.apps || []
+                                        delegate: Button {
+                                            required property var modelData
+                                            text: "\u25b6 " + modelData
+                                            onClicked: win.say("play " + JSON.stringify(modelData))
+                                        }
+                                    }
+                                    Button {
+                                        visible: !chatRow.current
+                                        text: chatRow.sure ? "Delete (sure)" : "Delete"
+                                        onClicked: { if (chatRow.sure) win.say("delete-chat " + JSON.stringify(chatRow.modelData.id)); chatRow.sure = !chatRow.sure; }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // --- The chat ---
             ListView {
                 id: list
-                visible: win.st.status === "ready" && !win.showBrains
+                visible: win.st.status === "ready" && win.onChat
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
@@ -541,7 +634,7 @@ Window {
 
             // --- What it is doing now (and for how long) ---
             RowLayout {
-                visible: win.st.status === "ready" && !win.showBrains && win.st.busy && !!win.st.doing
+                visible: win.st.status === "ready" && win.onChat && win.st.busy && !!win.st.doing
                 Layout.fillWidth: true
                 spacing: 8
                 BusyIndicator { running: parent.visible && !win.st.question; visible: !win.st.question; Layout.preferredWidth: 26; Layout.preferredHeight: 26 }
@@ -552,7 +645,7 @@ Window {
             }
             // --- Its question: an answer to press ---
             Flow {
-                visible: win.st.status === "ready" && !win.showBrains && !!win.st.question && (win.st.question.choices || []).length > 0
+                visible: win.st.status === "ready" && win.onChat && !!win.st.question && (win.st.question.choices || []).length > 0
                 Layout.fillWidth: true
                 spacing: 8
                 Repeater {
@@ -568,7 +661,7 @@ Window {
 
             // --- Pictures for the next question ---
             Flow {
-                visible: win.st.status === "ready" && !win.showBrains && (win.st.attached || []).length > 0
+                visible: win.st.status === "ready" && win.onChat && (win.st.attached || []).length > 0
                 Layout.fillWidth: true
                 spacing: 6
                 Repeater {
@@ -587,7 +680,7 @@ Window {
 
             // --- Typing ---
             RowLayout {
-                visible: win.st.status === "ready" && !win.showBrains
+                visible: win.st.status === "ready" && win.onChat
                 Layout.fillWidth: true
                 spacing: 8
                 ToolButton {

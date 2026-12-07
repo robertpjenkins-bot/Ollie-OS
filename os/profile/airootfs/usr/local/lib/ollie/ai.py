@@ -918,6 +918,28 @@ def run_tool(name, args):
     return "There is no tool called %s." % name
 
 
+def saved_chats():
+    """The saved chats, newest first: id, title, when, the games made in it."""
+    out = []
+    try:
+        files = sorted((f for f in os.listdir(CHATS) if f.endswith(".json") and not f.startswith(".")),
+                       key=lambda f: os.path.getmtime(os.path.join(CHATS, f)), reverse=True)[:60]
+    except OSError:
+        return out
+    for f in files:
+        try:
+            with open(os.path.join(CHATS, f), encoding="utf-8") as fh:
+                head = fh.read(4000)
+            title = re.search(r'"title": "((?:[^"\\]|\\.)*)"', head)
+            apps = re.search(r'"apps": (\[[^\]]*\])', head)
+            out.append({"id": f[:-5], "title": json.loads('"%s"' % title.group(1)) if title else "Chat",
+                        "when": time.strftime("%b %d, %H:%M", time.localtime(os.path.getmtime(os.path.join(CHATS, f)))),
+                        "apps": json.loads(apps.group(1)) if apps else []})
+        except Exception:
+            continue
+    return out
+
+
 def list_apps():
     try:
         return sorted(f[:-5] for f in os.listdir(APPS) if f.endswith(".html"))
@@ -997,9 +1019,10 @@ class Chat:
         self.usb = {}
         self.doing, self.doing_since = "", 0   # what it is doing now (shown with how long), while busy
         self.question = None                    # a question it asks the person: {text, choices}
+        self.chats, self.games = saved_chats(), list_apps()  # (the Chats page: saved chats, games made)
         self.attached = []                      # pictures to send with the next question (paths)
         self.answered, self.reply = threading.Event(), ""
-        self.started = time.strftime("%Y-%m-%d %H-%M")
+        self.started = time.strftime("%Y-%m-%d %H-%M-%S")
         self.refresh_status()
         self.write()
 
@@ -1257,7 +1280,7 @@ class Chat:
         if not hasattr(self, "mem"):
             self.refresh_status()
         with self.lock:
-            st = {"status": self.status, "note": self.note, "busy": self.busy, "doing": self.doing, "doing_since": self.doing_since, "question": self.question, "attached": [os.path.basename(p) for p in self.attached], "in_memory": getattr(self, "in_memory", []), "model": getattr(self, "model", ""),
+            st = {"status": self.status, "note": self.note, "busy": self.busy, "doing": self.doing, "doing_since": self.doing_since, "question": self.question, "attached": [os.path.basename(p) for p in self.attached], "in_memory": getattr(self, "in_memory", []), "chats": getattr(self, "chats", []), "games": getattr(self, "games", []), "chat_id": self.started, "model": getattr(self, "model", ""),
                   "size": getattr(self, "size", ""), "mem": getattr(self, "mem", 0), "messages": self.messages,
                   "brains": getattr(self, "brains", {}), "download": getattr(self, "download", {}),
                   "team": self.teammate()[0], "others": getattr(self, "others", []), "found": getattr(self, "found", []),
@@ -1269,18 +1292,65 @@ class Chat:
         os.replace(tmp, STATE)
 
     def save(self):
+        """The chat, in Ollie AI/Chats: to read (.txt) and to open again and go on
+        with (.json: everything, the games' code too). Saved after each answer."""
         if not self.messages:
             return
         os.makedirs(CHATS, exist_ok=True)
         with open(os.path.join(CHATS, self.started + ".txt"), "w", encoding="utf-8") as f:
             for m in self.messages:
                 f.write(("You: " if m["role"] == "user" else "Ollie AI: ") + m["text"] + "\n\n")
+        apps = []
+        for m in self.history:
+            for c in m.get("tool_calls") or []:
+                a = c.get("function", {}).get("arguments") or {}
+                if c.get("function", {}).get("name") == "make_app" and isinstance(a, dict) and a.get("name"):
+                    apps.append(slug(a["name"]))
+        for m in self.messages:
+            t = re.search(r"Made the app \u201c(.+?)\u201d", m.get("text", ""))
+            if t:
+                apps.append(t.group(1))
+        title = next((m["text"] for m in self.messages if m["role"] == "user"), "Chat")
+        chat = {"title": re.sub(r"\s+", " ", title)[:80], "started": self.started, "apps": list(dict.fromkeys(apps)),
+                "messages": self.messages, "history": [{k: v for k, v in m.items() if k not in ("images", "pictures")} for m in self.history[1:]]}
+        tmp = os.path.join(CHATS, ".%s.json.new" % self.started)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(chat, f)
+        os.replace(tmp, os.path.join(CHATS, self.started + ".json"))
+        self.chats, self.games = saved_chats(), list_apps()
+
+    def open_chat(self, cid):
+        """A saved chat, back in the window, to go on with."""
+        path = os.path.join(CHATS, cid + ".json")
+        if self.busy or "/" in cid or not os.path.isfile(path):
+            return
+        self.save()
+        try:
+            chat = json.load(open(path, encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        with self.lock:
+            self.started = cid
+            self.messages = chat.get("messages", [])
+            self.history = [{"role": "system", "content": self.system()}] + chat.get("history", [])
+        self.write()
+
+    def delete_chat(self, cid):
+        if "/" in cid or cid == self.started:
+            return
+        for ext in (".json", ".txt"):
+            try:
+                os.remove(os.path.join(CHATS, cid + ext))
+            except OSError:
+                pass
+        self.chats = saved_chats()
+        self.write()
 
     def new(self):
         self.save()
         with self.lock:
             self.messages, self.history = [], [{"role": "system", "content": self.system()}]
-            self.started = time.strftime("%Y-%m-%d %H-%M")
+            self.started = time.strftime("%Y-%m-%d %H-%M-%S")
         self.write()
         self.warm()
 
@@ -1679,6 +1749,15 @@ def main():
             chat.new()
         elif cmd == "stop":
             chat.stop = True
+        elif cmd == "open-chat":
+            chat.open_chat(json.loads(rest) if rest.startswith('"') else rest)
+        elif cmd == "delete-chat":
+            chat.delete_chat(json.loads(rest) if rest.startswith('"') else rest)
+        elif cmd == "play":
+            # A game made before: opened (in Ollie AI/Apps).
+            name = json.loads(rest) if rest.startswith('"') else rest
+            if os.path.isfile(app_path(name)):
+                launch(app_path(name))
         elif cmd == "free-memory":
             # The brains out of memory (RAM) now, for a big game; loaded again at the next question.
             for m in list((loaded() or {}).keys()):
