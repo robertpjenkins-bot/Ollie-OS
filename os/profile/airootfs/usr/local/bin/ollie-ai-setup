@@ -12,7 +12,7 @@
 #   ollie-ai-setup use-model NAME     use another model Ollama has (one pulled
 #                                     by hand, or added from a .gguf file)
 #   ollie-ai-setup remove-model NAME  delete such a model
-#   ollie-ai-setup tune         Ollama's settings for this computer (less memory per
+#   ollie-ai-setup tune [safe]  Ollama's settings for this computer (less memory per
 #                               brain: one answer at a time, a smaller chat memory;
 #                               a brain stays loaded until the computer is turned off);
 #                               restarts it if they changed
@@ -62,9 +62,17 @@ downloaded() { # downloaded SIZE
 # 8-bit numbers (half the memory), a brain kept loaded (loaded once) until the
 # computer is turned off.
 readonly TUNE=/etc/systemd/system/ollama.service.d/ollie.conf
+# (Safe settings: without flash attention and the 8-bit chat memory, which make
+# Ollama stop on some graphics chips and with some brains. Ollie AI turns them
+# on, by "tune safe", when Ollama keeps stopping; remembered in this file.)
+readonly SAFE=/etc/ollie/ai-safe
 tune() {
     local want
-    want=$'[Service]\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_FLASH_ATTENTION=1"\nEnvironment="OLLAMA_KV_CACHE_TYPE=q8_0"\nEnvironment="OLLAMA_KEEP_ALIVE=-1"'
+    if [[ -e $SAFE ]]; then
+        want=$'[Service]\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_KEEP_ALIVE=-1"'
+    else
+        want=$'[Service]\nEnvironment="OLLAMA_NUM_PARALLEL=1"\nEnvironment="OLLAMA_FLASH_ATTENTION=1"\nEnvironment="OLLAMA_KV_CACHE_TYPE=q8_0"\nEnvironment="OLLAMA_KEEP_ALIVE=-1"'
+    fi
     [[ "$(cat "$TUNE" 2>/dev/null)" == "$want" ]] && return 0
     mkdir -p "${TUNE%/*}" && printf '%s\n' "$want" >"$TUNE"
     systemctl daemon-reload
@@ -175,6 +183,7 @@ remove)
     if [[ "$(setting SIZE)" == "${2:-}" ]]; then printf 'ON=1\n' >"$CONF"; fi
     ;;
 tune)
+    [[ ${2:-} == safe ]] && mkdir -p /etc/ollie && echo "Ollama kept stopping: safe settings (ollie-ai-setup tune safe)" >"$SAFE"
     pacman -Q ollama >/dev/null 2>&1 && tune
     ;;
 use-model | remove-model)

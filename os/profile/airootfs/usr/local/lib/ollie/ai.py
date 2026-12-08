@@ -1674,6 +1674,10 @@ class Chat:
             pass
         content, calls = "", []
         attempt = 0
+        # What is tried when Ollama keeps stopping, in turn: its safe settings
+        # (no flash attention or 8-bit chat memory: they make it stop on some
+        # graphics chips and with some brains), then the brain on the processor.
+        fixes = ([] if os.path.exists("/etc/ollie/ai-safe") else ["safe"]) + (["cpu"] if gpu_ollama() and not cpu_only(model) else [])
         while True:
             try:
                 content, calls = self.stream_once(shown, model, body, waiting)
@@ -1684,8 +1688,7 @@ class Chat:
                 # words: start Ollama again and try again; then try the brain
                 # on the processor (remembered: it is steady there).
                 attempt += 1
-                gpu_next = attempt == 2 and gpu_ollama() and not cpu_only(model)
-                if self.stop or shown["text"] not in ("", waiting) or (attempt >= 2 and not gpu_next):
+                if self.stop or shown["text"] not in ("", waiting) or (attempt >= 2 and not fixes):
                     detail = ""
                     if isinstance(e, urllib.error.HTTPError):
                         try:
@@ -1701,7 +1704,11 @@ class Chat:
                                        "\u26a1 Fastest, or use a smaller brain (Medium or Small) in Brains, then ask again. "
                                        "(Ollama's log is in the Ollie AI folder: \u201cOllama log.txt\u201d.)"
                                        % (who_name, why, free_gb()))
-                if gpu_next:
+                fix = fixes.pop(0) if attempt >= 2 else ""
+                if fix == "safe":
+                    self.do("Ollama keeps stopping: switching to its safe settings (remembered), then trying again")
+                    subprocess.run(["sudo", "-n", "/usr/local/bin/ollie-ai-setup", "tune", "safe"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+                elif fix == "cpu":
                     set_cpu_only(model)
                     body = chat_body(model, history, tools_ok)
                     self.do("%s kept stopping on the graphics chip: trying it on the processor (slower, but steady)" % who_name)
