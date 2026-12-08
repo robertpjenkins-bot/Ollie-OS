@@ -42,9 +42,11 @@ STATE = os.path.join(RUN, "ollie-ai-state.json")
 QML = "/usr/local/share/ollie/ai.qml"
 WORDS = "/usr/local/share/ollie/scanner-words.txt"
 SIZES = {"small": ("phi4-mini", 8, 2.5), "medium": ("gemma4:e4b", 12, 5), "large": ("qwen2.5-coder:14b", 16, 9),
-         "genius": ("qwen3:14b", 16, 9.3)}  # (thinks before it answers, on Smartest)
+         "genius": ("qwen3:14b", 16, 9.3),  # (thinks before it answers, on Smartest)
+         "games": ("qwen2.5-coder:14b", 16, 9)}  # Game Maker: Large's brain, built for making video games
+NAMES = {"small": "Small", "medium": "Medium", "large": "Large", "genius": "Genius", "games": "Game Maker"}
 # Each brain's models (the first the model library has is downloaded).
-CANDIDATES = {"small": ["phi4-mini"], "medium": ["gemma4:e4b", "gemma3n:e4b"], "large": ["qwen2.5-coder:14b"], "genius": ["qwen3:14b"]}
+CANDIDATES = {"small": ["phi4-mini"], "medium": ["gemma4:e4b", "gemma3n:e4b"], "large": ["qwen2.5-coder:14b"], "genius": ["qwen3:14b"], "games": ["qwen2.5-coder:14b"]}
 GETTING = "/run/ollie-ai-download-size"
 # Models Ollama cannot give tools to: they ask for files with a line of text
 # (LIST: / FIND: / READ:), and an app they write in an ```html block is made
@@ -78,6 +80,31 @@ Things you can do with your tools:
 When the person asks to change an app you made (like "make it colourful" or "add a shop"), make the whole app again with that change, with the same name, keeping everything else that worked. If its code isn't in the chat any more, read it first with read_file (it is in "Ollie AI/Apps/NAME.html").
 When you make an app, write all of its code in the make_app call (call the tool; don't write the call as text), then tell the person in one or two sentences what it does and how to play.
 When you make an app or game, make EVERYTHING the person asked for really work: every upgrade, level, button, score and rule they named (if they ask for 10 to 20 upgrades, make at least 10 real upgrades that each change the game). Never leave a part "not implemented", never write placeholder code, and never say they can add it themselves later. Plan it first in your head, then write the whole finished game: it can be long."""
+
+GAME_KIT = "/usr/local/share/ollie/ollie-game.js"
+GAME_MAKER = """
+
+You are Ollie AI's GAME MAKER: you are built for making video games, and you make great ones.
+Every game is ONE complete HTML file that uses the Ollie Game Kit. Don't write the kit (Ollie OS puts it in the game): just call it. Start your script with:
+  const G = OllieGame({ width: 800, height: 600 });
+The kit gives you:
+  G.loop((dt) => { update }, (ctx) => { draw })  runs 60 times a second (dt in seconds); P pauses by itself
+  G.left() G.right() G.up() G.down() (arrows or WASD), G.fire() (space, or mouse/touch held), G.key("x"), G.tapped("x") (pressed this frame), G.mouse.x/.y/.down/.clicked
+  G.emoji("🐱", x, y, size, angle) to draw characters and things (use emoji: they look great), G.text(s, x, y, size, color), G.rect(x, y, w, h, color), G.circle(x, y, r, color)
+  G.button("Play", x, y, w, h) draws a button centred on x, y and is true when it is clicked
+  G.burst(x, y, color, n) sparkles, G.shake(8, 0.3) shakes the screen
+  G.sound.coin() jump() shoot() hit() boom() powerup() lose() win() beep(freq, secs)
+  G.rand(a, b) G.randInt(a, b) G.pick(list) G.clamp(v, a, b) G.dist(a, b) G.hit(a, b) (circles {x,y,r} or boxes {x,y,w,h})
+  G.save("best", score) and G.load("best", 0) keep the high score; G.width, G.height, G.time
+Every game you make has:
+  1. A title screen: the game's name, a one-line goal, how to play (the keys, and mouse or touch), and a Play button.
+  2. Clear controls that feel good (keyboard AND mouse or touch), smooth movement using dt.
+  3. Score on screen, and a high score saved with G.save/G.load.
+  4. It gets harder as you go (levels, speed or more enemies), and shows the level.
+  5. Lives or health, and a game over screen with the score, the best score, and a Play again button.
+  6. Sounds (G.sound) and juice (G.burst, G.shake) when things happen.
+  7. EVERYTHING the person asked for (every enemy, power-up, upgrade, shop item and rule they named), all really working. If they ask for upgrades, make a real upgrade shop where points buy each one and each changes the game.
+Use a simple state variable ("title", "play", "over") to switch screens. Keep all the game's data in plain objects and arrays. Test it in your head before you finish: no undefined variables, no missing functions."""
 
 TOOLS = [
     {"type": "function", "function": {"name": "list_files", "description": "List the files and folders in one of the person's folders.",
@@ -595,8 +622,7 @@ def scan():
     model = c.get("MODEL", "")
     if model and any(n == model or n == model + ":latest" for n in (ollama_names() or [])):
         ok = tools_ok_for(model)
-        system = SYSTEM if ok else SYSTEM.split("Things you can do with your tools:")[0] + SYSTEM_NO_TOOLS
-        warm(model, system, ok, wait=True)
+        warm(model, system_for(c.get("SIZE", ""), ok), ok, wait=True)
 
 
 # --- Brains on a USB drive --------------------------------------------------------
@@ -813,7 +839,27 @@ def launch(path):
     return False
 
 
+def system_for(size, tools_ok):
+    """Ollie AI's instructions for this brain (the same at the login load and in the window)."""
+    s = SYSTEM if tools_ok else SYSTEM.split("Things you can do with your tools:")[0] + SYSTEM_NO_TOOLS
+    return s + (GAME_MAKER if size == "games" else "")
+
+
+def with_game_kit(html):
+    """A game that uses the Ollie Game Kit gets it put inside (it works offline, and anywhere)."""
+    if "OllieGame(" not in html or "function OllieGame" in html:
+        return html
+    try:
+        kit = open(GAME_KIT, encoding="utf-8").read()
+    except OSError:
+        return html
+    tag = "<script>\n" + kit + "\n</script>\n"
+    m = re.search(r"<script", html, re.I)
+    return html[:m.start()] + tag + html[m.start():] if m else html.replace("</body>", tag + "</body>") if "</body>" in html else html + tag
+
+
 def save_app(name, html):
+    html = with_game_kit(html)
     os.makedirs(APPS, exist_ok=True)
     path = app_path(name)
     with open(path, "w", encoding="utf-8") as f:
@@ -1210,16 +1256,14 @@ class Chat:
                 return m, m
             return "", ""
         b = getattr(self, "brains", {}).get(size)
-        if not b or not b["downloaded"] or size == getattr(self, "size", ""):
-            return "", ""
+        if not b or not b["downloaded"] or size == getattr(self, "size", "") or b["model"] == getattr(self, "model", ""):
+            return "", ""  # (not itself: Game Maker and Large are one brain)
         return size, b["model"]
 
     def system(self):
         if not hasattr(self, "model"):
             self.refresh_status()
-        if self.tools_ok():
-            return SYSTEM
-        return SYSTEM.split("Things you can do with your tools:")[0] + SYSTEM_NO_TOOLS
+        return system_for(self.size, self.tools_ok())
 
     def conf(self):
         c = {}
@@ -1417,7 +1461,7 @@ class Chat:
             q["content"] += ("\n\n(Ollie OS: the person shared %d picture(s), but this brain can't see pictures and no brain that can "
                              "is downloaded. Tell them kindly, and that Medium (Gemma 4) can see pictures: download it in Brains.)" % len(pics))
             return
-        self.do("Looking at your picture with %s (%s can't see pictures)" % (seer, self.size.capitalize() if self.size in SIZES else self.model))
+        self.do("Looking at your picture with %s (%s can't see pictures)" % (seer, NAMES[self.size] if self.size in SIZES else self.model))
         try:
             what = describe_pictures(seer, pics, q["content"])
         except Exception as e:
@@ -1463,7 +1507,7 @@ class Chat:
             # (With a teammate, each answer says which brain wrote it.)
             # (Not on Fastest: a second brain makes each answer wait for it.)
             tsize, tmodel = self.teammate() if effort() != "fast" else ("", "")
-            me = (self.model if self.size not in SIZES else self.size.capitalize()) if tmodel else ""
+            me = (self.model if self.size not in SIZES else NAMES[self.size]) if tmodel else ""
             made, text = self.turn(self.model, self.history, me, self.tools_ok())
             # Smartest: an app it made is checked against everything asked for,
             # and what is missing or broken is fixed, before it is done.
@@ -1488,7 +1532,7 @@ class Chat:
                 ok = tools_ok_for(tmodel)
                 history = [{"role": "system", "content": TEAM + (TEAM_TOOLS if ok else TEAM_NO_TOOLS)}, {"role": "user", "content": ask}]
                 self.do("The teammate is checking the answer")
-                _, ttext = self.turn(tmodel, history, (tsize.capitalize() if tsize in SIZES else tsize) + " (teammate)", ok)
+                _, ttext = self.turn(tmodel, history, (NAMES[tsize] if tsize in SIZES else tsize) + " (teammate)", ok)
                 if ttext:
                     self.history.append({"role": "assistant", "content": "(My teammate, the %s brain, added:) %s" % (tsize, ttext)})
         except Exception as e:
@@ -1608,7 +1652,7 @@ class Chat:
         body = chat_body(model, history, tools_ok)
         # While waiting for the first word: what it is doing.
         mem = loaded()
-        who_name = (self.size.capitalize() if model == self.model and self.size in SIZES else model)
+        who_name = (NAMES[self.size] if model == self.model and self.size in SIZES else model)
         ready = mem is None or any(n == model or n == model + ":latest" for n in mem)
         if not shown["text"]:
             with self.lock:
