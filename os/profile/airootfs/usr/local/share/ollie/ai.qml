@@ -261,7 +261,7 @@ Window {
                         : "Ollie AI's brains. You can download more and switch between them (this computer has " + win.st.mem + " GB of memory). The quickest is Small; on Speed, Fastest makes any brain quicker."
                 }
                 Repeater {
-                    model: [["small", "Small", "Quick (Phi-4-mini)"], ["medium", "Medium", "Smarter, great at explaining (Gemma 4 E4B)"], ["large", "Large", "Best at building apps and games (Qwen2.5-Coder 14B)"], ["genius", "Genius", "Thinks before it answers (on Smartest): the best at questions, maths and explaining (Qwen3 14B)"], ["games", "\ud83c\udfae Game Maker", "Built for making video games: a game kit, title screens, levels, sounds, high scores (Large's brain: nothing more to download)"]]
+                    model: [["small", "Small", "Quick (Phi-4-mini)"], ["medium", "Medium", "Smarter, great at explaining (Gemma 4 E4B)"], ["large", "Large", "Best at building apps and games (Qwen2.5-Coder 14B)"], ["genius", "Genius", "Thinks before it answers (on Smartest): the best at questions, maths and explaining (Qwen3 14B)"], ["games", "\ud83c\udfae Game Maker", "Built for making video games: its own coding brain (Qwen2.5-Coder 7B), a game kit, title screens, levels, sounds, high scores. Quicker than Large"]]
                     delegate: Rectangle {
                         required property var modelData
                         readonly property var b: (win.st.brains || {})[modelData[0]] || { downloaded: false, fits: false, gb: 0, mem: 0 }
@@ -302,7 +302,7 @@ Window {
                                 text: win.st.team === modelData[0] ? "Stop teamwork" : "Teammate"
                                 onClicked: win.say(win.st.team === modelData[0] ? "team off" : "team " + modelData[0])
                             }
-                            Button { visible: b.downloaded && !inUse && win.st.team !== modelData[0] && modelData[0] !== "games"; text: "Delete"; onClicked: win.say("remove " + modelData[0]) }
+                            Button { visible: b.downloaded && !inUse && win.st.team !== modelData[0]; text: "Delete"; onClicked: win.say("remove " + modelData[0]) }
                             }
                         }
                     }

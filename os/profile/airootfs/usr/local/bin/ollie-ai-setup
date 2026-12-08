@@ -26,8 +26,9 @@
 #   large   qwen2.5-coder:14b   about 9 GB,   needs 16 GB of memory
 #   genius  qwen3:14b           about 9.3 GB, needs 16 GB of memory (thinks before it
 #                               answers on Smartest: the best at questions and maths)
-#   games   qwen2.5-coder:14b   Game Maker: Large's brain, with the Ollie Game Kit and a
-#                               game designer's instructions (built for making games)
+#   games   qwen2.5-coder:7b-instruct-q5_K_M   about 5.4 GB, needs 10 GB of memory:
+#                               Game Maker, its own coding brain, with the Ollie Game Kit
+#                               and a game designer's instructions (built for making games)
 # (Qwen2.5-Coder: strong at writing code, so at building apps. Gemma: good at
 # talking and explaining. Phi-4-mini: small and quick.)
 # Remembered in /etc/ollie/ai (ON=1, SIZE= and MODEL= of the brain in use; or
@@ -39,7 +40,7 @@ readonly API=http://127.0.0.1:11434
 BOOTMNT="$(readlink -f /run/ollie-bootdir 2>/dev/null || true)"
 [[ $EUID -eq 0 ]] || { echo "run as root (sudo)" >&2; exit 1; }
 
-models_of() { case "$1" in small) echo phi4-mini ;; medium) echo gemma4:e4b gemma3n:e4b ;; large) echo qwen2.5-coder:14b ;; genius) echo qwen3:14b ;; games) echo qwen2.5-coder:14b ;; *) return 1 ;; esac; }
+models_of() { case "$1" in small) echo phi4-mini ;; medium) echo gemma4:e4b gemma3n:e4b ;; large) echo qwen2.5-coder:14b ;; genius) echo qwen3:14b ;; games) echo qwen2.5-coder:7b-instruct-q5_K_M ;; *) return 1 ;; esac; }
 say() { echo "$*" >"$STATUS.new" && chmod 0644 "$STATUS.new" && mv -f "$STATUS.new" "$STATUS"; }
 setting() { sed -n "s/^$1=//p" "$CONF" 2>/dev/null | tail -n 1; }
 remember() { # remember SIZE MODEL: Ollie AI is on, and uses that brain

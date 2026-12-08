@@ -43,10 +43,10 @@ QML = "/usr/local/share/ollie/ai.qml"
 WORDS = "/usr/local/share/ollie/scanner-words.txt"
 SIZES = {"small": ("phi4-mini", 8, 2.5), "medium": ("gemma4:e4b", 12, 5), "large": ("qwen2.5-coder:14b", 16, 9),
          "genius": ("qwen3:14b", 16, 9.3),  # (thinks before it answers, on Smartest)
-         "games": ("qwen2.5-coder:14b", 16, 9)}  # Game Maker: Large's brain, built for making video games
+         "games": ("qwen2.5-coder:7b-instruct-q5_K_M", 10, 5.4)}  # Game Maker: its own brain, built for making video games
 NAMES = {"small": "Small", "medium": "Medium", "large": "Large", "genius": "Genius", "games": "Game Maker"}
 # Each brain's models (the first the model library has is downloaded).
-CANDIDATES = {"small": ["phi4-mini"], "medium": ["gemma4:e4b", "gemma3n:e4b"], "large": ["qwen2.5-coder:14b"], "genius": ["qwen3:14b"], "games": ["qwen2.5-coder:14b"]}
+CANDIDATES = {"small": ["phi4-mini"], "medium": ["gemma4:e4b", "gemma3n:e4b"], "large": ["qwen2.5-coder:14b"], "genius": ["qwen3:14b"], "games": ["qwen2.5-coder:7b-instruct-q5_K_M"]}
 GETTING = "/run/ollie-ai-download-size"
 # Models Ollama cannot give tools to: they ask for files with a line of text
 # (LIST: / FIND: / READ:), and an app they write in an ```html block is made
@@ -1257,7 +1257,7 @@ class Chat:
             return "", ""
         b = getattr(self, "brains", {}).get(size)
         if not b or not b["downloaded"] or size == getattr(self, "size", "") or b["model"] == getattr(self, "model", ""):
-            return "", ""  # (not itself: Game Maker and Large are one brain)
+            return "", ""  # (never itself)
         return size, b["model"]
 
     def system(self):
